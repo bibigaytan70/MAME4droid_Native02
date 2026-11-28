@@ -709,12 +709,19 @@ ifdef AARMV7
 ##CCOMFLAGS += -mno-unaligned-access
 CCOMFLAGS += -mthumb 
 #CCOMFLAGS += -mthumb-interwork #solo para ARMv6
-CCOMFLAGS += -fsigned-char -finline  
-CCOMFLAGS += -fno-common -fno-builtin 
-CCOMFLAGS += -fweb -frename-registers -fsingle-precision-constant
-CCOMFLAGS += -fno-merge-constants
-CCOMFLAGS += -march=armv7-a -mfloat-abi=softfp -mfpu=vfpv3-d16 -DARMV7
-CCOMFLAGS += -ffast-math
+##CCOMFLAGS += -fsigned-char -finline  
+##CCOMFLAGS += -fno-common -fno-builtin 
+##CCOMFLAGS += -fweb -frename-registers -fsingle-precision-constant
+##CCOMFLAGS += -fno-merge-constants
+##CCOMFLAGS += -march=armv7-a -mfloat-abi=softfp -mfpu=vfpv3-d16 -DARMV7
+##CCOMFLAGS += -ffast-math
+
+
+CCOMFLAGS += -fsigned-char
+CCOMFLAGS += -fno-common -fno-builtin
+CCOMFLAGS += -fno-strict-aliasing
+CCOMFLAGS += -march=armv7-a -mfloat-abi=softfp -mfpu=neon -DARMV7
+CCOMFLAGS += -ffast-math -fomit-frame-pointer -fvectorize -fslp-vectorize -flto=thin -DNDEBUG
 
 #CCOMFLAGS += -mstructure-size-boundary=32 -falign-functions=16
 #CCOMFLAGS += -DALIGN_INTS -DALIGN_SHORTS 
