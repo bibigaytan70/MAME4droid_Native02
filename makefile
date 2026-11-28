@@ -316,16 +316,16 @@ endif
 # also enable symbols as it is useless without them
 ifdef PROFILE
 PROFILER =
-SYMBOLS = 1
+#SYMBOLS = 
 ifndef SYMLEVEL
-SYMLEVEL = 1
+SYMLEVEL = 0
 endif
 endif
 
 # set the symbols level
 ifdef SYMBOLS
 ifndef SYMLEVEL
-SYMLEVEL = 2
+SYMLEVEL = 0
 endif
 endif
 
