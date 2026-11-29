@@ -130,7 +130,7 @@ jobs:
       - name: Compilar MAME4droid ARMv7 (armeabi-v7a)
         run: |
           ARM_AR=$(find /C/Android/toolchain-r17c-arm/bin -name "*-ar" | head -n 1)
-          make AARMV7=1 AARMV8= AR="$ARM_AR" LDFLAGS="-fuse-ld=lld -shared -Wl,--allow-multiple-definition -L/C/Android/toolchain-r17c-arm/sysroot/usr/lib -llog -lOpenSLES -lgnustl_static -lsupc++ -lm -ldl -lc" -j$(nproc)
+          make AARMV7=1 AARMV8= AR="$ARM_AR" LDFLAGS="-fuse-ld=gold -shared -Wl,--allow-multiple-definition -L/C/Android/toolchain-r17c-arm/sysroot/usr/lib -llog -lOpenSLES -lgnustl_static -lsupc++ -lm -ldl -lc" -j$(nproc)
           mkdir -p out_armv7
           find . -maxdepth 3 -type f \( -name "mame" -o -name "*.so" \) -not -path "./out_*" -exec cp -v {} out_armv7/libmame4droid.so \;
           ls -lh out_armv7/
