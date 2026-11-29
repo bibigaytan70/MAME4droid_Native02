@@ -127,8 +127,8 @@ jobs:
           mkdir -p src/emu/cpu/tms320c3x
           cp -n src/emu/cpu/tms32031/tms32031.h src/emu/cpu/tms320c3x/tms320c3x.h || true
 
-          # Eliminar -flto y -fuse-ld=lld de todos los makefiles para evitar errores de bitcode con ld.gold
-          find . -maxdepth 4 \( -name "makefile*" -o -name "*.mak" \) -exec sed -i 's/-flto//g; s/-fuse-ld=lld//g' {} +
+          # Eliminar -flto (incluyendo -flto=thin o -flto=full) y -fuse-ld=lld de todos los makefiles
+          find . -maxdepth 4 \( -name "makefile*" -o -name "*.mak" \) -exec sed -i -E 's/-flto(=[a-zA-Z0-9_-]+)?//g; s/-fuse-ld=lld//g' {} +
 
       - name: Compilar MAME4droid ARMv7 (armeabi-v7a)
         run: |
