@@ -121,11 +121,14 @@ jobs:
             src/lib/util/unicode.c src/lib/util/bitmap.c /tmp/osd_stub.c \
             -lz -lm -o prec-build/png2bdc
 
-      - name: Asegurar rutas de cabeceras
+      - name: Asegurar rutas de cabeceras y parchear makefiles (sin LTO ni lld)
         run: |
           find src/mame -iname "dcs.h" -exec cp -n {} src/mame/drivers/dcs.h \; || true
           mkdir -p src/emu/cpu/tms320c3x
           cp -n src/emu/cpu/tms32031/tms32031.h src/emu/cpu/tms320c3x/tms320c3x.h || true
+
+          # Eliminar -flto y -fuse-ld=lld de todos los makefiles para evitar errores de bitcode con ld.gold
+          find . -maxdepth 4 \( -name "makefile*" -o -name "*.mak" \) -exec sed -i 's/-flto//g; s/-fuse-ld=lld//g' {} +
 
       - name: Compilar MAME4droid ARMv7 (armeabi-v7a)
         run: |
@@ -134,7 +137,6 @@ jobs:
           mkdir -p out_armv7
           find . -maxdepth 3 -type f \( -name "mame" -o -name "*.so" \) -not -path "./out_*" -exec cp -v {} out_armv7/libmame4droid.so \;
           ls -lh out_armv7/
-
 
       - name: Subir artefacto ARMv7
         uses: actions/upload-artifact@v4
