@@ -152,7 +152,7 @@ jobs:
           ARM64_SYS=/C/Android/android-ndk-r21e/toolchains/llvm/prebuilt/linux-x86_64/sysroot
           make AARMV7= AARMV8=1 PTR64=1 \
             AR="$ARM64_BIN/aarch64-linux-android-ar" \
-            LDFLAGS="--target=aarch64-linux-android21 --sysroot=$ARM64_SYS -fuse-ld=lld -shared -Wl,--allow-multiple-definition -L$ARM64_SYS/usr/lib/aarch64-linux-android/21 -L$ARM64_SYS/usr/lib/aarch64-linux-android -llog -lOpenSLES -lc++_shared -lc++ -lm -ldl -lc" -j$(nproc)
+            LDFLAGS="--target=aarch64-linux-android21 --sysroot=$ARM64_SYS -fuse-ld=gold -shared -Wl,--allow-multiple-definition -L$ARM64_SYS/usr/lib/aarch64-linux-android/21 -L$ARM64_SYS/usr/lib/aarch64-linux-android -llog -lOpenSLES -lc++_shared -lc++ -lm -ldl -lc" -j$(nproc)
           mkdir -p out_arm64
           find . -maxdepth 3 -type f \( -name "mame64" -o -name "mame" -o -name "*.so" \) -not -path "./out_*" -exec cp -v {} out_arm64/libmame4droid.so \;
           ls -lh out_arm64/
