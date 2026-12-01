@@ -34,25 +34,6 @@
 #include "cpu/drcuml.h"
 #include "cpu/drcumlsh.h"
 
-#if defined(__ANDROID__) || defined(__linux__) || defined(__unix__) || defined(__APPLE__)
-#include <pthread.h>
-#include <sched.h>
-#include <unistd.h>
-#define MIPS3DRC_HAS_PTHREADS 1
-#else
-#define MIPS3DRC_HAS_PTHREADS 0
-#endif
-
-#if defined(__GNUC__) || defined(__clang__)
-#define MIPS3_MEM_BARRIER() __sync_synchronize()
-#define MIPS3_ATOMIC_LOAD32(ptr) __sync_fetch_and_add((volatile INT32 *)(ptr), 0)
-#define MIPS3_ATOMIC_SET32(ptr, val) do { __sync_lock_test_and_set((volatile INT32 *)(ptr), (INT32)(val)); } while (0)
-#else
-#define MIPS3_MEM_BARRIER() do { } while (0)
-#define MIPS3_ATOMIC_LOAD32(ptr) (*(volatile INT32 *)(ptr))
-#define MIPS3_ATOMIC_SET32(ptr, val) do { *(volatile INT32 *)(ptr) = (INT32)(val); } while (0)
-#endif
-
 extern unsigned dasmmips3(char *buffer, unsigned pc, UINT32 op);
 
 
@@ -102,10 +83,6 @@ extern unsigned dasmmips3(char *buffer, unsigned pc, UINT32 op);
 #define EXECUTE_MISSING_CODE			1
 #define EXECUTE_UNMAPPED_CODE			2
 #define EXECUTE_RESET_CACHE				3
-
-/* multithreaded background prefetch & cache synchronization */
-#define MIPS3_PREFETCH_QUEUE_SIZE		64
-#define MIPS3_PREFETCH_MAX_BRANCHES		4
 
 
 
@@ -230,20 +207,6 @@ struct _mips3imp_state
 	/* hotspots */
 	UINT32				hotspot_select;
 	hotspot_info		hotspot[MIPS3_MAX_HOTSPOTS];
-
-	/* multithreaded DRC synchronization & background branch-target prefetcher */
-#if MIPS3DRC_HAS_PTHREADS
-	pthread_mutex_t		drc_lock;
-	pthread_cond_t		prefetch_cond;
-	pthread_t			prefetch_thread;
-	UINT8				prefetch_active;
-	volatile INT32		prefetch_stop;
-	volatile INT32		cache_epoch;
-	offs_t				prefetch_queue[MIPS3_PREFETCH_QUEUE_SIZE];
-	UINT8				prefetch_mode[MIPS3_PREFETCH_QUEUE_SIZE];
-	UINT32				prefetch_head;
-	UINT32				prefetch_tail;
-#endif
 };
 
 
@@ -254,10 +217,6 @@ struct _mips3imp_state
 
 static void code_flush_cache(mips3_state *mips3);
 static void code_compile_block(mips3_state *mips3, UINT8 mode, offs_t pc);
-static void code_prefetch_enqueue(mips3_state *mips3, UINT8 mode, offs_t pc);
-#if MIPS3DRC_HAS_PTHREADS
-static void *mips3_prefetch_worker(void *param);
-#endif
 
 static void cfunc_printf_exception(void *param);
 static void cfunc_get_cycles(void *param);
@@ -525,21 +484,6 @@ static void mips3_init(mips3_flavor flavor, int bigendian, legacy_cpu_device *de
 
 	/* mark the cache dirty so it is updated on next execute */
 	mips3->impstate->cache_dirty = TRUE;
-
-#if MIPS3DRC_HAS_PTHREADS
-	pthread_mutex_init(&mips3->impstate->drc_lock, NULL);
-	pthread_cond_init(&mips3->impstate->prefetch_cond, NULL);
-	mips3->impstate->prefetch_active = FALSE;
-	mips3->impstate->prefetch_stop = 0;
-	mips3->impstate->cache_epoch = 0;
-	mips3->impstate->prefetch_head = 0;
-	mips3->impstate->prefetch_tail = 0;
-	{
-		long ncpus = sysconf(_SC_NPROCESSORS_ONLN);
-		if (ncpus > 1 && pthread_create(&mips3->impstate->prefetch_thread, NULL, mips3_prefetch_worker, mips3) == 0)
-			mips3->impstate->prefetch_active = TRUE;
-	}
-#endif
 }
 
 
@@ -551,21 +495,10 @@ static CPU_RESET( mips3 )
 {
 	mips3_state *mips3 = get_safe_token(device);
 
-#if MIPS3DRC_HAS_PTHREADS
-	pthread_mutex_lock(&mips3->impstate->drc_lock);
-	__sync_fetch_and_add(&mips3->impstate->cache_epoch, 1);
-	mips3->impstate->prefetch_head = 0;
-	mips3->impstate->prefetch_tail = 0;
-#endif
-
 	/* reset the common code and mark the cache dirty */
 	mips3com_reset(mips3);
 	mips3->impstate->mode = (MODE_KERNEL << 1) | 0;
 	mips3->impstate->cache_dirty = TRUE;
-
-#if MIPS3DRC_HAS_PTHREADS
-	pthread_mutex_unlock(&mips3->impstate->drc_lock);
-#endif
 }
 
 
@@ -582,16 +515,8 @@ static CPU_EXECUTE( mips3 )
 
 	/* reset the cache if dirty */
 	if (mips3->impstate->cache_dirty)
-	{
-#if MIPS3DRC_HAS_PTHREADS
-		pthread_mutex_lock(&mips3->impstate->drc_lock);
-#endif
 		code_flush_cache(mips3);
-		mips3->impstate->cache_dirty = FALSE;
-#if MIPS3DRC_HAS_PTHREADS
-		pthread_mutex_unlock(&mips3->impstate->drc_lock);
-#endif
-	}
+	mips3->impstate->cache_dirty = FALSE;
 
 	/* execute */
 	do
@@ -601,28 +526,11 @@ static CPU_EXECUTE( mips3 )
 
 		/* if we need to recompile, do it */
 		if (execute_result == EXECUTE_MISSING_CODE)
-		{
-#if MIPS3DRC_HAS_PTHREADS
-			pthread_mutex_lock(&mips3->impstate->drc_lock);
-#endif
-			if (!drcuml_hash_exists(drcuml, mips3->impstate->mode, mips3->pc))
-				code_compile_block(mips3, mips3->impstate->mode, mips3->pc);
-#if MIPS3DRC_HAS_PTHREADS
-			pthread_mutex_unlock(&mips3->impstate->drc_lock);
-#endif
-		}
+			code_compile_block(mips3, mips3->impstate->mode, mips3->pc);
 		else if (execute_result == EXECUTE_UNMAPPED_CODE)
 			fatalerror("Attempted to execute unmapped code at PC=%08X\n", mips3->pc);
 		else if (execute_result == EXECUTE_RESET_CACHE)
-		{
-#if MIPS3DRC_HAS_PTHREADS
-			pthread_mutex_lock(&mips3->impstate->drc_lock);
-#endif
 			code_flush_cache(mips3);
-#if MIPS3DRC_HAS_PTHREADS
-			pthread_mutex_unlock(&mips3->impstate->drc_lock);
-#endif
-		}
 
 	} while (execute_result != EXECUTE_OUT_OF_CYCLES);
 }
@@ -635,25 +543,6 @@ static CPU_EXECUTE( mips3 )
 static CPU_EXIT( mips3 )
 {
 	mips3_state *mips3 = get_safe_token(device);
-
-#if MIPS3DRC_HAS_PTHREADS
-	if (mips3->impstate != NULL)
-	{
-		pthread_mutex_lock(&mips3->impstate->drc_lock);
-		MIPS3_ATOMIC_SET32(&mips3->impstate->prefetch_stop, 1);
-		pthread_cond_broadcast(&mips3->impstate->prefetch_cond);
-		pthread_mutex_unlock(&mips3->impstate->drc_lock);
-
-		if (mips3->impstate->prefetch_active)
-		{
-			pthread_join(mips3->impstate->prefetch_thread, NULL);
-			mips3->impstate->prefetch_active = FALSE;
-		}
-		pthread_cond_destroy(&mips3->impstate->prefetch_cond);
-		pthread_mutex_destroy(&mips3->impstate->drc_lock);
-	}
-#endif
-
 	mips3com_exit(mips3);
 
 	/* clean up the DRC */
@@ -739,14 +628,7 @@ static CPU_GET_INFO( mips3 )
 void mips3drc_set_options(running_device *device, UINT32 options)
 {
 	mips3_state *mips3 = get_safe_token(device);
-#if MIPS3DRC_HAS_PTHREADS
-	pthread_mutex_lock(&mips3->impstate->drc_lock);
-#endif
 	mips3->impstate->drcoptions = options;
-	mips3->impstate->cache_dirty = TRUE;
-#if MIPS3DRC_HAS_PTHREADS
-	pthread_mutex_unlock(&mips3->impstate->drc_lock);
-#endif
 }
 
 
@@ -758,9 +640,6 @@ void mips3drc_set_options(running_device *device, UINT32 options)
 void mips3drc_add_fastram(running_device *device, offs_t start, offs_t end, UINT8 readonly, void *base)
 {
 	mips3_state *mips3 = get_safe_token(device);
-#if MIPS3DRC_HAS_PTHREADS
-	pthread_mutex_lock(&mips3->impstate->drc_lock);
-#endif
 	if (mips3->impstate->fastram_select < ARRAY_LENGTH(mips3->impstate->fastram))
 	{
 		mips3->impstate->fastram[mips3->impstate->fastram_select].start = start;
@@ -768,11 +647,7 @@ void mips3drc_add_fastram(running_device *device, offs_t start, offs_t end, UINT
 		mips3->impstate->fastram[mips3->impstate->fastram_select].readonly = readonly;
 		mips3->impstate->fastram[mips3->impstate->fastram_select].base = base;
 		mips3->impstate->fastram_select++;
-		mips3->impstate->cache_dirty = TRUE;
 	}
-#if MIPS3DRC_HAS_PTHREADS
-	pthread_mutex_unlock(&mips3->impstate->drc_lock);
-#endif
 }
 
 
@@ -783,20 +658,13 @@ void mips3drc_add_fastram(running_device *device, offs_t start, offs_t end, UINT
 void mips3drc_add_hotspot(running_device *device, offs_t pc, UINT32 opcode, UINT32 cycles)
 {
 	mips3_state *mips3 = get_safe_token(device);
-#if MIPS3DRC_HAS_PTHREADS
-	pthread_mutex_lock(&mips3->impstate->drc_lock);
-#endif
 	if (mips3->impstate->hotspot_select < ARRAY_LENGTH(mips3->impstate->hotspot))
 	{
 		mips3->impstate->hotspot[mips3->impstate->hotspot_select].pc = pc;
 		mips3->impstate->hotspot[mips3->impstate->hotspot_select].opcode = opcode;
 		mips3->impstate->hotspot[mips3->impstate->hotspot_select].cycles = cycles;
 		mips3->impstate->hotspot_select++;
-		mips3->impstate->cache_dirty = TRUE;
 	}
-#if MIPS3DRC_HAS_PTHREADS
-	pthread_mutex_unlock(&mips3->impstate->drc_lock);
-#endif
 }
 
 
@@ -813,12 +681,6 @@ void mips3drc_add_hotspot(running_device *device, offs_t pc, UINT32 opcode, UINT
 static void code_flush_cache(mips3_state *mips3)
 {
 	int mode;
-
-#if MIPS3DRC_HAS_PTHREADS
-	__sync_fetch_and_add(&mips3->impstate->cache_epoch, 1);
-	mips3->impstate->prefetch_head = 0;
-	mips3->impstate->prefetch_tail = 0;
-#endif
 
 	/* empty the transient cache contents */
 	drcuml_reset(mips3->impstate->drcuml);
@@ -963,118 +825,10 @@ static void code_compile_block(mips3_state *mips3, UINT8 mode, offs_t pc)
 																					// hashjmp <mode>,nextpc,nocode
 	}
 
-	/* enqueue static branch targets outside this block for background precompilation */
-	if ((mips3->device->machine->debug_flags & DEBUG_FLAG_ENABLED) == 0 &&
-		(mips3->impstate->drcoptions & MIPS3DRC_STRICT_VERIFY) == 0)
-	{
-		int queued = 0;
-		for (seqhead = desclist; seqhead != NULL && queued < MIPS3_PREFETCH_MAX_BRANCHES; seqhead = seqhead->next)
-		{
-			if ((seqhead->flags & (OPFLAG_IS_CONDITIONAL_BRANCH | OPFLAG_IS_UNCONDITIONAL_BRANCH)) != 0 &&
-				!(seqhead->flags & OPFLAG_INTRABLOCK_BRANCH) &&
-				!(seqhead->flags & OPFLAG_CAN_CHANGE_MODES) &&
-				seqhead->targetpc != BRANCH_TARGET_DYNAMIC &&
-				(seqhead->targetpc & 3) == 0 &&
-				seqhead->targetpc >= 0x80000000 &&
-				seqhead->targetpc < 0xc0000000)
-			{
-				if (!drcuml_hash_exists(drcuml, mode, seqhead->targetpc))
-				{
-					code_prefetch_enqueue(mips3, mode, seqhead->targetpc);
-					queued++;
-				}
-			}
-		}
-	}
-
 	/* end the sequence */
 	drcuml_block_end(block);
-	MIPS3_MEM_BARRIER();
 	profiler_mark_end();
 }
-
-
-/*-------------------------------------------------
-    code_prefetch_enqueue - queue a static branch
-    target for background compilation (caller holds
-    drc_lock)
--------------------------------------------------*/
-
-static void code_prefetch_enqueue(mips3_state *mips3, UINT8 mode, offs_t pc)
-{
-#if MIPS3DRC_HAS_PTHREADS
-	UINT32 next_tail;
-
-	if (!mips3->impstate->prefetch_active)
-		return;
-
-	next_tail = (mips3->impstate->prefetch_tail + 1) & (MIPS3_PREFETCH_QUEUE_SIZE - 1);
-	if (next_tail == mips3->impstate->prefetch_head)
-		return;
-
-	mips3->impstate->prefetch_queue[mips3->impstate->prefetch_tail] = pc;
-	mips3->impstate->prefetch_mode[mips3->impstate->prefetch_tail] = mode;
-	mips3->impstate->prefetch_tail = next_tail;
-	pthread_cond_signal(&mips3->impstate->prefetch_cond);
-#else
-	(void)mips3;
-	(void)mode;
-	(void)pc;
-#endif
-}
-
-
-#if MIPS3DRC_HAS_PTHREADS
-/*-------------------------------------------------
-    mips3_prefetch_worker - background thread that
-    precompiles queued static KSEG0/KSEG1 branch
-    targets under drc_lock without mutating CPU
-    architectural registers
--------------------------------------------------*/
-
-static void *mips3_prefetch_worker(void *param)
-{
-	mips3_state *mips3 = (mips3_state *)param;
-
-	for (;;)
-	{
-		offs_t target_pc;
-		UINT8 target_mode;
-		INT32 epoch_snapshot;
-
-		pthread_mutex_lock(&mips3->impstate->drc_lock);
-		while (!MIPS3_ATOMIC_LOAD32(&mips3->impstate->prefetch_stop) &&
-			   mips3->impstate->prefetch_head == mips3->impstate->prefetch_tail)
-		{
-			pthread_cond_wait(&mips3->impstate->prefetch_cond, &mips3->impstate->drc_lock);
-		}
-
-		if (MIPS3_ATOMIC_LOAD32(&mips3->impstate->prefetch_stop))
-		{
-			pthread_mutex_unlock(&mips3->impstate->drc_lock);
-			break;
-		}
-
-		target_pc = mips3->impstate->prefetch_queue[mips3->impstate->prefetch_head];
-		target_mode = mips3->impstate->prefetch_mode[mips3->impstate->prefetch_head];
-		mips3->impstate->prefetch_head = (mips3->impstate->prefetch_head + 1) & (MIPS3_PREFETCH_QUEUE_SIZE - 1);
-		epoch_snapshot = MIPS3_ATOMIC_LOAD32(&mips3->impstate->cache_epoch);
-
-		/* Only precompile if cache was not flushed/dirtied and target is still missing */
-		if (!mips3->impstate->cache_dirty &&
-			epoch_snapshot == MIPS3_ATOMIC_LOAD32(&mips3->impstate->cache_epoch) &&
-			!drcuml_hash_exists(mips3->impstate->drcuml, target_mode, target_pc))
-		{
-			code_compile_block(mips3, target_mode, target_pc);
-		}
-
-		pthread_mutex_unlock(&mips3->impstate->drc_lock);
-		sched_yield();
-	}
-
-	return NULL;
-}
-#endif
 
 
 
