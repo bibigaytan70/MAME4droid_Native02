@@ -9,9 +9,10 @@
 //
 //============================================================
 
-#if 1
-#include "../osdmini/miniwork.c"
-#else
+#include <unistd.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
 
 #include "osdcore.h"
 #include "osinline.h"
@@ -20,6 +21,12 @@
 #include "droidos.h"
 
 #include "eminline.h"
+
+// Asegurar un límite máximo amplio si WORK_MAX_THREADS estaba limitado en cabeceras antiguas
+#if !defined(WORK_MAX_THREADS) || (WORK_MAX_THREADS < 16)
+#undef WORK_MAX_THREADS
+#define WORK_MAX_THREADS 64
+#endif
 
 
 //============================================================
@@ -126,6 +133,25 @@ static void worker_thread_process(osd_work_queue *queue, work_thread_info *threa
 
 
 //============================================================
+//  osd_num_processors
+//============================================================
+
+int osd_num_processors(void)
+{
+	long nprocs = -1;
+
+#ifdef _SC_NPROCESSORS_ONLN
+	nprocs = sysconf(_SC_NPROCESSORS_ONLN);
+#endif
+
+	if (nprocs < 1)
+		return 1;
+
+	return (int)nprocs;
+}
+
+
+//============================================================
 //  osd_work_queue_alloc
 //============================================================
 
@@ -134,6 +160,7 @@ osd_work_queue *osd_work_queue_alloc(int flags)
 	int numprocs = effective_num_processors();
 	osd_work_queue *queue;
 	int threadnum;
+	int numthreads = 1;
 
 	// allocate a new queue
 	queue = (osd_work_queue *)malloc(sizeof(*queue));
@@ -155,17 +182,39 @@ osd_work_queue *osd_work_queue_alloc(int flags)
 	if (queue->lock == NULL)
 		goto error;
 
-	// determine how many threads to create...
-	// on a single-CPU system, create 1 thread for I/O queues, and 0 threads for everything else
-	if (numprocs == 1)
-		queue->threads = (flags & WORK_QUEUE_FLAG_IO) ? 1 : 0;
-
-	// on an n-CPU system, create (n-1) threads for multi queues, and 1 thread for everything else
+	// Regla 3: Seguridad estricta de I/O (siempre 1 solo hilo para evitar corrupción)
+	if (flags & WORK_QUEUE_FLAG_IO)
+	{
+		numthreads = 1;
+	}
+	// Regla 2: Expansión de colas de trabajo paralelas (renderizado / escalado de video)
+	else if (flags & WORK_QUEUE_FLAG_MULTI)
+	{
+		if (numprocs <= 1)
+		{
+			numthreads = 0;
+		}
+		else if (numprocs >= 4)
+		{
+			// Dejar 1 núcleo libre para el hilo principal de emulación de CPU
+			numthreads = numprocs - 1;
+		}
+		else
+		{
+			// En sistemas de 2 o 3 núcleos, utilizar todos los núcleos disponibles
+			numthreads = numprocs;
+		}
+	}
 	else
-		queue->threads = (flags & WORK_QUEUE_FLAG_MULTI) ? (numprocs - 1) : 1;
+	{
+		numthreads = (numprocs <= 1) ? 0 : 1;
+	}
 
-	// clamp to the maximum
-	queue->threads = MIN(queue->threads, WORK_MAX_THREADS);
+	if (numthreads < 0)
+		numthreads = 0;
+
+	// Limitar únicamente al máximo estructural soportado por la cola
+	queue->threads = MIN((UINT32)numthreads, (UINT32)WORK_MAX_THREADS);
 
 	// allocate memory for thread array (+1 to count the calling thread)
 	queue->thread = (work_thread_info *)malloc((queue->threads + 1) * sizeof(queue->thread[0]));
@@ -174,7 +223,7 @@ osd_work_queue *osd_work_queue_alloc(int flags)
 	memset(queue->thread, 0, (queue->threads + 1) * sizeof(queue->thread[0]));
 
 	// iterate over threads
-	for (threadnum = 0; threadnum < queue->threads; threadnum++)
+	for (threadnum = 0; threadnum < (int)queue->threads; threadnum++)
 	{
 		work_thread_info *thread = &queue->thread[threadnum];
 
@@ -194,17 +243,17 @@ osd_work_queue *osd_work_queue_alloc(int flags)
 		// set its priority: I/O threads get high priority because they are assumed to be
 		// blocked most of the time; other threads just match the creator's priority
 		if (flags & WORK_QUEUE_FLAG_IO)
-			osd_thread_adjust_priority(thread->handle, 1);	
+			osd_thread_adjust_priority(thread->handle, 1);
 		else
-			osd_thread_adjust_priority(thread->handle, 0);	
+			osd_thread_adjust_priority(thread->handle, 0);
 
 		// Bind main thread to cpu 0
 		osd_thread_cpu_affinity(NULL, effective_cpu_mask(0));
-		
+
 		if (flags & WORK_QUEUE_FLAG_IO)
 			osd_thread_cpu_affinity(thread->handle, effective_cpu_mask(1));
 		else
-			osd_thread_cpu_affinity(thread->handle, effective_cpu_mask(2+threadnum) );
+			osd_thread_cpu_affinity(thread->handle, effective_cpu_mask(2 + threadnum));
 	}
 
 	// start a timer going for "waittime" on the main thread
@@ -259,7 +308,7 @@ int osd_work_queue_wait(osd_work_queue *queue, osd_ticks_t timeout)
 
 			// spin until we're done
 			begin_timing(thread->spintime);
-			
+
 			do {
 				int spin = 10000;
 				while (--spin && queue->items != 0)
@@ -291,8 +340,11 @@ int osd_work_queue_wait(osd_work_queue *queue, osd_ticks_t timeout)
 
 void osd_work_queue_free(osd_work_queue *queue)
 {
+	if (queue == NULL)
+		return;
+
 	// if we have threads, clean them up
-	if (queue->threads >= 0 && queue->thread != NULL)
+	if (queue->thread != NULL)
 	{
 		int threadnum;
 
@@ -301,7 +353,7 @@ void osd_work_queue_free(osd_work_queue *queue)
 
 		// signal all the threads to exit
 		queue->exiting = TRUE;
-		for (threadnum = 0; threadnum < queue->threads; threadnum++)
+		for (threadnum = 0; threadnum < (int)queue->threads; threadnum++)
 		{
 			work_thread_info *thread = &queue->thread[threadnum];
 			if (thread->wakeevent != NULL)
@@ -309,7 +361,7 @@ void osd_work_queue_free(osd_work_queue *queue)
 		}
 
 		// wait for all the threads to go away
-		for (threadnum = 0; threadnum < queue->threads; threadnum++)
+		for (threadnum = 0; threadnum < (int)queue->threads; threadnum++)
 		{
 			work_thread_info *thread = &queue->thread[threadnum];
 
@@ -326,7 +378,7 @@ void osd_work_queue_free(osd_work_queue *queue)
 
 #if KEEP_STATISTICS
 		// output per-thread statistics
-		for (threadnum = 0; threadnum <= queue->threads; threadnum++)
+		for (threadnum = 0; threadnum <= (int)queue->threads; threadnum++)
 		{
 			work_thread_info *thread = &queue->thread[threadnum];
 			osd_ticks_t total = thread->runtime + thread->waittime + thread->spintime;
@@ -376,7 +428,9 @@ void osd_work_queue_free(osd_work_queue *queue)
 	printf("Spin loops     = %9d\n", queue->spinloops);
 #endif
 
-	osd_scalable_lock_free(queue->lock);
+	if (queue->lock != NULL)
+		osd_scalable_lock_free(queue->lock);
+
 	// free the queue itself
 	free(queue);
 }
@@ -441,12 +495,12 @@ osd_work_item *osd_work_item_queue_multiple(osd_work_queue *queue, osd_work_call
 	add_to_stat(&queue->itemsqueued, numitems);
 
 	// look for free threads to do the work
-	if (queue->livethreads < queue->threads)
+	if (queue->livethreads < (INT32)queue->threads)
 	{
 		int threadnum;
 
 		// iterate over all the threads
-		for (threadnum = 0; threadnum < queue->threads; threadnum++)
+		for (threadnum = 0; threadnum < (int)queue->threads; threadnum++)
 		{
 			work_thread_info *thread = &queue->thread[threadnum];
 
@@ -489,7 +543,7 @@ int osd_work_item_wait(osd_work_item *item, osd_ticks_t timeout)
 	if (item->event == NULL)
 		item->event = osd_event_alloc(TRUE, FALSE);		// manual reset, not signalled
 	else
-		 osd_event_reset(item->event);
+		osd_event_reset(item->event);
 
 	// if we don't have an event, we need to spin (shouldn't ever really happen)
 	if (item->event == NULL)
@@ -565,32 +619,38 @@ static int effective_num_processors(void)
 
 static UINT32 effective_cpu_mask(int index)
 {
-	char 	*s;
+	char	*s;
 	char	buf[5];
-	UINT32	mask = 0xFFFF;
+	UINT32	mask = 0xFFFFFFFF;
 
 	s = getenv(SDLENV_CPUMASKS);
-	if (s != NULL && strcmp(s,"none"))
+	if (s != NULL && strcmp(s, "none"))
 	{
-		if (!strcmp(s,"auto"))
+		if (!strcmp(s, "auto"))
 		{
-			if (index<2)
-				mask = 0x01; /* main thread and io threads on cpu #0 */
-			else
-				mask = (1 << (((index - 1) % (osd_num_processors() - 1)) + 1));
-		}
-		else
-		{
-			if (strlen(s) % 4 != 0 || strlen(s) < (index+1)*4)
+			int nprocs = osd_num_processors();
+			if (nprocs <= 1 || index < 2)
 			{
-				fprintf(stderr,"Invalid cpu mask @index %d: %s\n", index, s);
+				mask = 0x01; /* main thread and io threads on cpu #0 */
 			}
 			else
 			{
-				memcpy(buf,s+4*index,4);
+				int shift = ((index - 1) % (nprocs - 1)) + 1;
+				mask = (shift < 32) ? (1U << shift) : 0xFFFFFFFF;
+			}
+		}
+		else
+		{
+			if (strlen(s) % 4 != 0 || (int)strlen(s) < (index + 1) * 4)
+			{
+				fprintf(stderr, "Invalid cpu mask @index %d: %s\n", index, s);
+			}
+			else
+			{
+				memcpy(buf, s + 4 * index, 4);
 				buf[4] = 0;
 				if (sscanf(buf, "%04x", &mask) != 1)
-					fprintf(stderr,"Invalid cpu mask element %d: %s\n", index, buf);
+					fprintf(stderr, "Invalid cpu mask element %d: %s\n", index, buf);
 			}
 		}
 	}
@@ -638,7 +698,7 @@ static void *worker_thread_entry(void *param)
 				// spin for a while looking for more work
 				begin_timing(thread->spintime);
 				stopspin = osd_ticks() + SPIN_LOOP_TIME;
-				
+
 				do {
 					int spin = 10000;
 					while (--spin && queue->list == NULL)
@@ -667,7 +727,7 @@ static void *worker_thread_entry(void *param)
 
 static void worker_thread_process(osd_work_queue *queue, work_thread_info *thread)
 {
-	int threadid = thread - queue->thread;
+	int threadid = (int)(thread - queue->thread);
 
 	begin_timing(thread->runtime);
 
@@ -730,5 +790,3 @@ static void worker_thread_process(osd_work_queue *queue, work_thread_info *threa
 
 	end_timing(thread->runtime);
 }
-
-#endif
