@@ -721,7 +721,7 @@ CCOMFLAGS += -fsigned-char
 CCOMFLAGS += -fno-common -fno-builtin
 CCOMFLAGS += -fno-strict-aliasing
 CCOMFLAGS += -march=armv7-a -mfloat-abi=softfp -mfpu=neon -DARMV7
-CCOMFLAGS += -ffast-math -fomit-frame-pointer -fvectorize -fslp-vectorize -flto=thin -DNDEBUG
+CCOMFLAGS += -fomit-frame-pointer -flto=thin -DNDEBUG
 
 #CCOMFLAGS += -mstructure-size-boundary=32 -falign-functions=16
 #CCOMFLAGS += -DALIGN_INTS -DALIGN_SHORTS 
