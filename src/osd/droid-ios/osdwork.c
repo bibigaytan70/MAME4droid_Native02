@@ -17,8 +17,8 @@
 #include "osdcore.h"
 #include "osinline.h"
 
-#include "droidsync.h"
-#include "droidos.h"
+#include "osdsync.h"
+#include "osdos.h"
 
 #include "eminline.h"
 
