@@ -66,14 +66,14 @@ BASE_DEV=/home/david/Projects/android/my-android-toolchain-r8-x86/sysroot
 endif
 
 ifdef AARMV7
-PTR64 = 0
+PTR64 = 
 MYPREFIX=/C/Android/toolchain-r17c-arm/bin/arm-linux-androideabi-
 
 #BASE_DEV=/home/david/Projects/android/my-android-toolchain-r10c-18/sysroot
 endif
 
 ifdef AARMV8
-PTR64 = 1
+PTR64 = 
 
 #MYPREFIX=/C/Android/toolchain-r17c-arm64/bin/aarch64-linux-android-
 #MYPREFIX=/C/Android/android-ndk-r21b/toolchains/llvm/prebuilt/windows-x86_64/bin/
