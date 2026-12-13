@@ -1,4 +1,4 @@
-name: Compilar MAME4droid APK (Solo ARMv7)
+name: Compilar libMAME4droid.so (Solo ARMv7)
 
 on:
   push:
@@ -8,18 +8,12 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
+  build-armv7:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Descargar código fuente de MAME4droid
+      - name: Descargar código fuente de MAME4droid Native
         uses: actions/checkout@v4
-
-      - name: Configurar Java JDK 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '17'
 
       - name: Instalar Android NDK r21e
         id: ndk
@@ -28,37 +22,34 @@ jobs:
           ndk-version: r21e
           add-to-path: true
 
-      - name: Descargar solo libMAME4droid-arm7.so
+      - name: Configurar entorno y compilar libMAME4droid.so (armeabi-v7a)
         run: |
-          rm -rf app/src/main/jniLibs/*
-          mkdir -p app/src/main/jniLibs/armeabi-v7a
+          export ANDROID_NDK_ROOT=${{ steps.ndk.outputs.ndk-path }}
+          export NDK=$ANDROID_NDK_ROOT
+          export PATH=$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH
 
-          DOMINIO="github.com"
-          USUARIO="bibigaytan70"
-          REPO="MAME4droid_Native02"
-          TAG="v1.0"
-          URL_BASE="https://${DOMINIO}/${USUARIO}/${REPO}/releases/download/${TAG}"
+          # Limpiar compilaciones previas si existen
+          make clean || true
 
-          curl -fL -o app/src/main/jniLibs/armeabi-v7a/libMAME4droid.so "${URL_BASE}/libMAME4droid-arm7.so"
+          # Compilar núcleo de MAME 0.139u1 solo para ARMv7 (32 bits con NEON)
+          make -f Makefile \
+            TARGETOS=android \
+            CROSS_BUILD=1 \
+            ARCH=arm \
+            SUBARCH=armv7-a \
+            ARM_NEON=1 \
+            PTR64=0 \
+            -j$(nproc)
 
-          if [ -d "app/src/main/jni" ]; then
-            rm -rf app/src/main/jni/arm64-v8a
-            mkdir -p app/src/main/jni/armeabi-v7a
-            cp -f app/src/main/jniLibs/armeabi-v7a/libMAME4droid.so app/src/main/jni/armeabi-v7a/libMAME4droid.so
-          fi
-
-          ls -lh app/src/main/jniLibs/armeabi-v7a/
-
-      - name: Forzar solo armeabi-v7a y compilar APK con Gradle
+      - name: Organizar libMAME4droid.so compilado
         run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug \
-            -Pandroid.injected.build.abi=armeabi-v7a \
-            -PAPP_ABI=armeabi-v7a \
-            --no-configuration-cache
+          mkdir -p out_armv7
+          # Busca el .so generado en la raíz o subcarpetas y lo renombra
+          find . -maxdepth 3 -name "libMAME4droid*.so" -exec cp -vf {} out_armv7/libMAME4droid-arm7.so \;
+          ls -lh out_armv7/
 
-      - name: Subir APK ARMv7 generado
+      - name: Subir libMAME4droid-arm7.so
         uses: actions/upload-artifact@v4
         with:
-          name: MAME4droid-139-ARMv7
-          path: app/build/outputs/apk/debug/*.apk
+          name: libMAME4droid-arm7
+          path: out_armv7/libMAME4droid-arm7.so
