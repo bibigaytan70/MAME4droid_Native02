@@ -22,17 +22,17 @@ jobs:
           ndk-version: r21e
           add-to-path: true
 
-      - name: Configurar entorno y compilar libMAME4droid.so (armeabi-v7a)
+      - name: Compilar libMAME4droid.so (Solo ARMv7)
         run: |
-          export ANDROID_NDK_ROOT=${{ steps.ndk.outputs.ndk-path }}
-          export NDK=$ANDROID_NDK_ROOT
-          export PATH=$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin:$PATH
+          NDK_BIN="${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin"
 
-          # Limpiar compilaciones previas si existen
-          make clean || true
+          make -f makefile clean || true
 
-          # Compilar núcleo de MAME 0.139u1 solo para ARMv7 (32 bits con NEON)
-          make -f Makefile \
+          make -f makefile \
+            CC="$NDK_BIN/armv7a-linux-androideabi21-clang" \
+            LD="$NDK_BIN/armv7a-linux-androideabi21-clang++" \
+            AR="$NDK_BIN/arm-linux-androideabi-ar" \
+            STRIP="$NDK_BIN/arm-linux-androideabi-strip" \
             TARGETOS=android \
             CROSS_BUILD=1 \
             ARCH=arm \
@@ -44,8 +44,7 @@ jobs:
       - name: Organizar libMAME4droid.so compilado
         run: |
           mkdir -p out_armv7
-          # Busca el .so generado en la raíz o subcarpetas y lo renombra
-          find . -maxdepth 3 -name "libMAME4droid*.so" -exec cp -vf {} out_armv7/libMAME4droid-arm7.so \;
+          find . -maxdepth 4 -name "libMAME4droid*.so" -exec cp -vf {} out_armv7/libMAME4droid-arm7.so \;
           ls -lh out_armv7/
 
       - name: Subir libMAME4droid-arm7.so
