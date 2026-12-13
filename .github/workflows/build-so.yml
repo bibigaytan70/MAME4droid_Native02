@@ -1,7 +1,10 @@
-name: Compilar MAME4droid Native (.so ARMv7 + ARM64)
+name: Compilar MAME4droid APK (Solo ARMv7)
 
 on:
   push:
+    branches: [ "**" ]
+  pull_request:
+    branches: [ "**" ]
   workflow_dispatch:
 
 jobs:
@@ -9,158 +12,53 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Descargar código fuente
+      - name: Descargar código fuente de MAME4droid
         uses: actions/checkout@v4
 
-      - name: Instalar dependencias de compilación en Ubuntu
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential zlib1g-dev libncurses6
-          sudo ln -sf /usr/lib/x86_64-linux-gnu/libtinfo.so.6 /usr/lib/x86_64-linux-gnu/libtinfo.so.5
-          sudo ln -sf /usr/lib/x86_64-linux-gnu/libncurses.so.6 /usr/lib/x86_64-linux-gnu/libncurses.so.5
+      - name: Configurar Java JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
 
-      - name: Instalar Android NDK r21e (para ARM64)
-        id: ndk21
+      - name: Instalar Android NDK r21e
+        id: ndk
         uses: nttld/setup-ndk@v1
         with:
           ndk-version: r21e
-          add-to-path: false
-
-      - name: Instalar Android NDK r17c (para ARMv7)
-        id: ndk17
-        uses: nttld/setup-ndk@v1
-        with:
-          ndk-version: r17c
           add-to-path: true
 
-      - name: Configurar Toolchains en /C/Android/ (ARMv7 r17c + ARM64 r21e)
+      - name: Descargar solo libMAME4droid-arm7.so
         run: |
-          sudo mkdir -p /C/Android
-          sudo chmod -R 777 /C/Android
+          rm -rf app/src/main/jniLibs/*
+          mkdir -p app/src/main/jniLibs/armeabi-v7a
 
-          # 1. Toolchain ARMv7 (r17c con API 18 y gnustl)
-          python3 ${{ steps.ndk17.outputs.ndk-path }}/build/tools/make_standalone_toolchain.py \
-            --arch arm --api 18 --stl gnustl --install-dir /C/Android/toolchain-r17c-arm
+          DOMINIO="github.com"
+          USUARIO="bibigaytan70"
+          REPO="MAME4droid_Native02"
+          TAG="v1.0"
+          URL_BASE="https://${DOMINIO}/${USUARIO}/${REPO}/releases/download/${TAG}"
 
-          cp -rn /C/Android/toolchain-r17c-arm/sysroot/usr/lib/arm-linux-androideabi/18/* /C/Android/toolchain-r17c-arm/sysroot/usr/lib/ || true
-          cp -f "${{ steps.ndk17.outputs.ndk-path }}/sources/cxx-stl/gnu-libstdc++/4.9/libs/armeabi-v7a/libgnustl_static.a" \
-                /C/Android/toolchain-r17c-arm/sysroot/usr/lib/
-          cp -f "${{ steps.ndk17.outputs.ndk-path }}/sources/cxx-stl/gnu-libstdc++/4.9/libs/armeabi-v7a/libsupc++.a" \
-                /C/Android/toolchain-r17c-arm/sysroot/usr/lib/ || true
+          curl -fL -o app/src/main/jniLibs/armeabi-v7a/libMAME4droid.so "${URL_BASE}/libMAME4droid-arm7.so"
 
-          # 2. Toolchain ARM64 (r21e con puente linux-x86_64 -> windows-x86_64)
-          ln -sfn "${{ steps.ndk21.outputs.ndk-path }}" /C/Android/android-ndk-r21e
-          ln -sfn /C/Android/android-ndk-r21e/toolchains/llvm/prebuilt/linux-x86_64 \
-                  /C/Android/android-ndk-r21e/toolchains/llvm/prebuilt/windows-x86_64
-          for bin in /C/Android/android-ndk-r21e/toolchains/llvm/prebuilt/linux-x86_64/bin/*; do
-            [ -f "$bin" ] && ln -sf "$(basename "$bin")" "$bin.exe"
-          done
+          if [ -d "app/src/main/jni" ]; then
+            rm -rf app/src/main/jni/arm64-v8a
+            mkdir -p app/src/main/jni/armeabi-v7a
+            cp -f app/src/main/jniLibs/armeabi-v7a/libMAME4droid.so app/src/main/jni/armeabi-v7a/libMAME4droid.so
+          fi
 
-      - name: Compilar herramientas host en prec-build
+          ls -lh app/src/main/jniLibs/armeabi-v7a/
+
+      - name: Forzar solo armeabi-v7a y compilar APK con Gradle
         run: |
-          mkdir -p prec-build
-          gcc -O2 -DLSB_FIRST -DINLINE="static inline" -Isrc/osd -Isrc/lib/util src/emu/cpu/m68000/m68kmake.c -o prec-build/m68kmake
-          gcc -O2 -DLSB_FIRST -DINLINE="static inline" -Isrc/osd -Isrc/lib/util src/emu/cpu/tms57002/tmsmake.c -o prec-build/tmsmake
-          gcc -O2 -DLSB_FIRST -DINLINE="static inline" -Isrc/osd -Isrc/lib/util src/build/file2str.c -o prec-build/file2str
-          gcc -O2 -DLSB_FIRST -DINLINE="static inline" -Isrc/osd -Isrc/lib/util src/build/verinfo.c -o prec-build/verinfo
+          chmod +x gradlew
+          ./gradlew assembleDebug \
+            -Pandroid.injected.build.abi=armeabi-v7a \
+            -PAPP_ABI=armeabi-v7a \
+            --no-configuration-cache
 
-          cat << 'EOF' > /tmp/osd_stub.c
-          #include <stdio.h>
-          #include <stdlib.h>
-          #include <string.h>
-          #include <sys/stat.h>
-          #include "osdcore.h"
-
-          file_error osd_open(const char *path, UINT32 openflags, osd_file **file, UINT64 *filesize) {
-              const char *mode = "rb";
-              if (openflags & OPEN_FLAG_CREATE) mode = "wb+";
-              else if (openflags & OPEN_FLAG_WRITE) mode = "rb+";
-              FILE *f = fopen(path, mode);
-              if (!f) return FILERR_NOT_FOUND;
-              fseek(f, 0, SEEK_END);
-              *filesize = (UINT64)ftell(f);
-              fseek(f, 0, SEEK_SET);
-              *file = (osd_file *)f;
-              return FILERR_NONE;
-          }
-          file_error osd_read(osd_file *file, void *buffer, UINT64 offset, UINT32 length, UINT32 *actual) {
-              FILE *f = (FILE *)file;
-              if (fseek(f, (long)offset, SEEK_SET) != 0) return FILERR_FAILURE;
-              size_t r = fread(buffer, 1, length, f);
-              if (actual) *actual = (UINT32)r;
-              return FILERR_NONE;
-          }
-          file_error osd_write(osd_file *file, const void *buffer, UINT64 offset, UINT32 length, UINT32 *actual) {
-              FILE *f = (FILE *)file;
-              if (fseek(f, (long)offset, SEEK_SET) != 0) return FILERR_FAILURE;
-              size_t w = fwrite(buffer, 1, length, f);
-              if (actual) *actual = (UINT32)w;
-              return (w == length) ? FILERR_NONE : FILERR_FAILURE;
-          }
-          file_error osd_close(osd_file *file) {
-              if (file) fclose((FILE *)file);
-              return FILERR_NONE;
-          }
-          file_error osd_rmfile(const char *filename) {
-              return remove(filename) == 0 ? FILERR_NONE : FILERR_FAILURE;
-          }
-          void *osd_malloc(size_t size) { return malloc(size); }
-          void osd_free(void *ptr) { free(ptr); }
-          int osd_uchar_from_osdchar(UINT32 *uchar, const char *osdchar, size_t count) {
-              if (count == 0) return 0;
-              *uchar = (unsigned char)*osdchar;
-              return 1;
-          }
-          void palette_ref(void *palette) {}
-          void palette_deref(void *palette) {}
-          EOF
-
-          gcc -O2 -DLSB_FIRST -DCRLF=2 -DINLINE="static inline" -Isrc/osd -Isrc/lib/util -Isrc/emu \
-            src/build/png2bdc.c src/lib/util/png.c src/lib/util/unzip.c \
-            src/lib/util/astring.c src/lib/util/corefile.c src/lib/util/corestr.c \
-            src/lib/util/unicode.c src/lib/util/bitmap.c /tmp/osd_stub.c \
-            -lz -lm -o prec-build/png2bdc
-
-      - name: Asegurar rutas de cabeceras y parchear makefiles (sin LTO ni lld)
-        run: |
-          find src/mame -iname "dcs.h" -exec cp -n {} src/mame/drivers/dcs.h \; || true
-          mkdir -p src/emu/cpu/tms320c3x
-          cp -n src/emu/cpu/tms32031/tms32031.h src/emu/cpu/tms320c3x/tms320c3x.h || true
-
-          # Eliminar -flto (incluyendo -flto=thin o -flto=full) y -fuse-ld=lld de todos los makefiles
-          find . -maxdepth 4 \( -name "makefile*" -o -name "*.mak" \) -exec sed -i -E 's/-flto(=[a-zA-Z0-9_-]+)?//g; s/-fuse-ld=lld//g' {} +
-
-      - name: Compilar MAME4droid ARMv7 (armeabi-v7a)
-        run: |
-          ARM_AR=$(find /C/Android/toolchain-r17c-arm/bin -name "*-ar" | head -n 1)
-          make AARMV7=1 AARMV8= AR="$ARM_AR" LDFLAGS="-fuse-ld=gold -shared -Wl,--allow-multiple-definition -L/C/Android/toolchain-r17c-arm/sysroot/usr/lib -llog -lOpenSLES -lgnustl_static -lsupc++ -lm -ldl -lc" -j$(nproc)
-          mkdir -p out_armv7
-          find . -maxdepth 3 -type f \( -name "mame" -o -name "*.so" \) -not -path "./out_*" -exec cp -v {} out_armv7/libmame4droid.so \;
-          ls -lh out_armv7/
-
-      - name: Subir artefacto ARMv7
+      - name: Subir APK ARMv7 generado
         uses: actions/upload-artifact@v4
         with:
-          name: 1-libmame4droid-armv7
-          path: out_armv7/libmame4droid.so
-
-      - name: Limpiar objetos previos
-        run: |
-          rm -rf obj mame mame64 *.so
-
-      - name: Compilar MAME4droid ARM64 (arm64-v8a)
-        run: |
-          ARM64_BIN=/C/Android/android-ndk-r21e/toolchains/llvm/prebuilt/linux-x86_64/bin
-          ARM64_SYS=/C/Android/android-ndk-r21e/toolchains/llvm/prebuilt/linux-x86_64/sysroot
-          make AARMV7= AARMV8=1 PTR64=1 \
-            AR="$ARM64_BIN/aarch64-linux-android-ar" \
-            LDFLAGS="--target=aarch64-linux-android21 --sysroot=$ARM64_SYS -fuse-ld=gold -shared -Wl,--allow-multiple-definition -L$ARM64_SYS/usr/lib/aarch64-linux-android/21 -L$ARM64_SYS/usr/lib/aarch64-linux-android -llog -lOpenSLES -lc++_static -lc++abi -lc++ -lm -ldl -lc" -j$(nproc)
-          mkdir -p out_arm64
-          find . -maxdepth 3 -type f \( -name "mame64" -o -name "mame" -o -name "*.so" \) -not -path "./out_*" -exec cp -v {} out_arm64/libmame4droid.so \;
-          ls -lh out_arm64/
-
-      - name: Subir artefacto ARM64
-        uses: actions/upload-artifact@v4
-        with:
-          name: 2-libmame4droid-arm64
-          path: out_arm64/libmame4droid.so
+          name: MAME4droid-139-ARMv7
+          path: app/build/outputs/apk/debug/*.apk
