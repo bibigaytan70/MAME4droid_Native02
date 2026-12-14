@@ -26,19 +26,14 @@ jobs:
         run: |
           mkdir -p prec-build obj/droid-ios/mame/build
 
-          # Compilar directamente con GCC nativo los ejecutables auxiliares de MAME
-          gcc -O2 -Isrc/lib/util -Isrc/osd src/build/file2str.c src/lib/util/corefile.c src/lib/util/corestr.c src/lib/util/unicode.c src/osd/osdcore.c -o prec-build/file2str || \
-          gcc -O2 -Isrc/lib/util -Isrc/osd src/build/file2str.c -o prec-build/file2str
+          # Buscar y compilar cada herramienta auxiliar donde sea que esté en src/
+          gcc -O2 -Isrc/lib/util -Isrc/osd $(find src -name "file2str.c") -o prec-build/file2str
+          gcc -O2 -Isrc/lib/util -Isrc/osd -Isrc/lib/zlib $(find src -name "png2bdc.c") src/lib/util/png.c src/lib/util/corefile.c src/lib/util/corestr.c src/lib/util/unicode.c src/lib/zlib/*.c -lm -o prec-build/png2bdc
+          gcc -O2 -Isrc/emu/cpu/m68000 $(find src -name "m68kmake.c") -o prec-build/m68kmake
+          gcc -O2 $(find src -name "tmsmake.c") -o prec-build/tmsmake
+          gcc -O2 -Isrc/lib/util $(find src -name "verinfo.c") -o prec-build/verinfo
 
-          gcc -O2 -Isrc/lib/util -Isrc/osd -Isrc/lib/zlib src/build/png2bdc.c src/lib/util/png.c src/lib/util/corefile.c src/lib/util/corestr.c src/lib/util/unicode.c src/lib/zlib/*.c -lm -o prec-build/png2bdc || true
-
-          gcc -O2 -Isrc/emu/cpu/m68000 src/emu/cpu/m68000/m68kmake.c -o prec-build/m68kmake || true
-
-          gcc -O2 src/emu/cpu/tms57002/tmsmake.c -o prec-build/tmsmake || true
-
-          gcc -O2 -Isrc/lib/util src/build/verinfo.c -o prec-build/verinfo || true
-
-          chmod +x prec-build/* || true
+          chmod +x prec-build/*
           ls -lh prec-build/
 
       - name: Compilar libMAME4droid.so (Solo ARMv7)
