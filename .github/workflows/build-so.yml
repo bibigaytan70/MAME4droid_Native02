@@ -22,23 +22,23 @@ jobs:
           ndk-version: r21e
           add-to-path: true
 
-      - name: Compilar herramientas host (file2str, png2bdc, etc.) para Linux
+      - name: Compilar herramientas host en Linux y guardarlas en prec-build
         run: |
           mkdir -p prec-build obj/droid-ios/mame/build
-          # Compilar primero las utilidades de construcción usando GCC nativo de Linux
-          make -f makefile \
-            CC=gcc \
-            LD=g++ \
-            AR=ar \
-            CROSS_BUILD=0 \
-            obj/droid-ios/mame/build/file2str \
-            obj/droid-ios/mame/build/png2bdc \
-            obj/droid-ios/mame/build/m68kmake \
-            obj/droid-ios/mame/build/tmsmake \
-            obj/droid-ios/mame/build/verinfo || true
 
-          # Copiar los binarios nativos generados a prec-build/ para que el cross-build los encuentre
-          cp -vf obj/droid-ios/mame/build/* prec-build/ || true
+          # Compilar directamente con GCC nativo los ejecutables auxiliares de MAME
+          gcc -O2 -Isrc/lib/util -Isrc/osd src/build/file2str.c src/lib/util/corefile.c src/lib/util/corestr.c src/lib/util/unicode.c src/osd/osdcore.c -o prec-build/file2str || \
+          gcc -O2 -Isrc/lib/util -Isrc/osd src/build/file2str.c -o prec-build/file2str
+
+          gcc -O2 -Isrc/lib/util -Isrc/osd -Isrc/lib/zlib src/build/png2bdc.c src/lib/util/png.c src/lib/util/corefile.c src/lib/util/corestr.c src/lib/util/unicode.c src/lib/zlib/*.c -lm -o prec-build/png2bdc || true
+
+          gcc -O2 -Isrc/emu/cpu/m68000 src/emu/cpu/m68000/m68kmake.c -o prec-build/m68kmake || true
+
+          gcc -O2 src/emu/cpu/tms57002/tmsmake.c -o prec-build/tmsmake || true
+
+          gcc -O2 -Isrc/lib/util src/build/verinfo.c -o prec-build/verinfo || true
+
+          chmod +x prec-build/* || true
           ls -lh prec-build/
 
       - name: Compilar libMAME4droid.so (Solo ARMv7)
