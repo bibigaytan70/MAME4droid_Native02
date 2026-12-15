@@ -26,7 +26,7 @@ jobs:
         run: |
           mkdir -p prec-build obj/droid-ios/mame/build
 
-          HOST_FLAGS='-O2 -DINLINE="static inline" -DLSB_FIRST -Isrc/lib/util -Isrc/osd -Isrc/lib/zlib'
+          HOST_FLAGS='-O2 -DCRLF=2 -DINLINE="static inline" -DLSB_FIRST -Isrc/lib/util -Isrc/osd -Isrc/lib/zlib'
 
           eval gcc $HOST_FLAGS $(find src -name "file2str.c") -o prec-build/file2str
           eval gcc $HOST_FLAGS $(find src -name "png2bdc.c") src/lib/util/png.c src/lib/util/corefile.c src/lib/util/corestr.c src/lib/util/unicode.c src/lib/zlib/*.c -lm -o prec-build/png2bdc
