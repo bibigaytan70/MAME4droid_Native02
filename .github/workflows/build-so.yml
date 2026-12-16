@@ -22,14 +22,24 @@ jobs:
           ndk-version: r21e
           add-to-path: true
 
-      - name: Compilar herramientas host en Linux y guardarlas en prec-build
+      - name: Compilar herramientas host y guardarlas en prec-build
         run: |
+          sudo apt-get update && sudo apt-get install -y zlib1g-dev
           mkdir -p prec-build obj/droid-ios/mame/build
 
-          HOST_FLAGS='-O2 -DCRLF=2 -DINLINE="static inline" -DLSB_FIRST -Isrc/lib/util -Isrc/osd -Isrc/lib/zlib'
+          HOST_FLAGS='-O2 -DCRLF=2 -DINLINE="static inline" -DLSB_FIRST -Isrc/lib/util -Isrc/osd -Isrc/osd/droid-ios'
 
+          # 1. file2str
           eval gcc $HOST_FLAGS $(find src -name "file2str.c") -o prec-build/file2str
-          eval gcc $HOST_FLAGS $(find src -name "png2bdc.c") src/lib/util/png.c src/lib/util/corefile.c src/lib/util/corestr.c src/lib/util/unicode.c src/lib/zlib/*.c -lm -o prec-build/png2bdc
+
+          # 2. png2bdc (usa -lz del sistema en vez de src/lib/zlib/*.c)
+          OSD_FILES=$(find src/osd -name "droidfile.c" -o -name "droidmisc.c" -o -name "droidsync.c" -o -name "osdcore.c" 2>/dev/null | tr '\n' ' ')
+          eval gcc $HOST_FLAGS $(find src -name "png2bdc.c") \
+            src/lib/util/png.c src/lib/util/bitmap.c src/lib/util/astring.c \
+            src/lib/util/corefile.c src/lib/util/corestr.c src/lib/util/unicode.c \
+            $OSD_FILES -lz -lm -o prec-build/png2bdc
+
+          # 3. m68kmake, tmsmake, verinfo
           eval gcc $HOST_FLAGS -Isrc/emu/cpu/m68000 $(find src -name "m68kmake.c") -o prec-build/m68kmake
           eval gcc $HOST_FLAGS $(find src -name "tmsmake.c") -o prec-build/tmsmake
           eval gcc $HOST_FLAGS $(find src -name "verinfo.c") -o prec-build/verinfo
