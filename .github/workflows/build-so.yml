@@ -1,9 +1,7 @@
-name: Compilar libMAME4droid.so (Solo ARMv7)
+name: Build ARMv7 MAME4droid Native v2
 
 on:
   push:
-    branches: [ "**" ]
-  pull_request:
     branches: [ "**" ]
   workflow_dispatch:
 
@@ -12,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Descargar código fuente de MAME4droid Native
+      - name: Descargar código fuente
         uses: actions/checkout@v4
 
       - name: Instalar Android NDK r21e
@@ -22,28 +20,60 @@ jobs:
           ndk-version: r21e
           add-to-path: true
 
-      - name: Compilar herramientas host y guardarlas en prec-build
+      - name: Compilar herramientas host en prec-build
         run: |
           sudo apt-get update && sudo apt-get install -y zlib1g-dev
           mkdir -p prec-build obj/droid-ios/mame/build
 
+          cat << 'EOF' > prec-build/host_osd.c
+          #include <stdio.h>
+          #include <stdlib.h>
+          #include <string.h>
+          #include "osdcore.h"
+
+          void *osd_malloc(size_t size) { return malloc(size); }
+          void *osd_malloc_array(size_t size) { return malloc(size); }
+          void osd_free(void *ptr) { free(ptr); }
+          file_error osd_open(const char *path, UINT32 openflags, osd_file **file, UINT64 *filesize) {
+              const char *mode = (openflags & OPEN_FLAG_WRITE) ? ((openflags & OPEN_FLAG_CREATE) ? "wb+" : "rb+") : "rb";
+              FILE *f = fopen(path, mode);
+              if (!f) return FILERR_NOT_FOUND;
+              fseek(f, 0, SEEK_END);
+              *filesize = ftell(f);
+              fseek(f, 0, SEEK_SET);
+              *file = (osd_file *)f;
+              return FILERR_NONE;
+          }
+          file_error osd_close(osd_file *file) { fclose((FILE *)file); return FILERR_NONE; }
+          file_error osd_read(osd_file *file, void *buffer, UINT64 offset, UINT32 length, UINT32 *actual) {
+              fseek((FILE *)file, offset, SEEK_SET);
+              *actual = fread(buffer, 1, length, (FILE *)file);
+              return FILERR_NONE;
+          }
+          file_error osd_write(osd_file *file, const void *buffer, UINT64 offset, UINT32 length, UINT32 *actual) {
+              fseek((FILE *)file, offset, SEEK_SET);
+              *actual = fwrite(buffer, 1, length, (FILE *)file);
+              return FILERR_NONE;
+          }
+          file_error osd_rmfile(const char *filename) { return remove(filename) == 0 ? FILERR_NONE : FILERR_FAILURE; }
+          int osd_uchar_from_osdchar(UINT32 *uchar, const char *osdchar, size_t count) { *uchar = (unsigned char)*osdchar; return 1; }
+          osd_directory_entry *osd_stat(const char *path) { return NULL; }
+          file_error osd_get_full_path(char **dst, const char *path) { *dst = strdup(path); return FILERR_NONE; }
+          const char *osd_get_volume_name(int idx) { return "/"; }
+          EOF
+
           HOST_FLAGS='-O2 -DCRLF=2 -DINLINE="static inline" -DLSB_FIRST -Isrc/lib/util -Isrc/osd -Isrc/osd/droid-ios'
 
-          # 1. file2str
           eval gcc $HOST_FLAGS $(find src -name "file2str.c") -o prec-build/file2str
-
-          # 2. png2bdc (usa -lz del sistema en vez de src/lib/zlib/*.c)
-          OSD_FILES=$(find src/osd -name "droidfile.c" -o -name "droidmisc.c" -o -name "droidsync.c" -o -name "osdcore.c" 2>/dev/null | tr '\n' ' ')
           eval gcc $HOST_FLAGS $(find src -name "png2bdc.c") \
             src/lib/util/png.c src/lib/util/bitmap.c src/lib/util/astring.c \
             src/lib/util/corefile.c src/lib/util/corestr.c src/lib/util/unicode.c \
-            $OSD_FILES -lz -lm -o prec-build/png2bdc
-
-          # 3. m68kmake, tmsmake, verinfo
+            prec-build/host_osd.c -lz -lm -o prec-build/png2bdc
           eval gcc $HOST_FLAGS -Isrc/emu/cpu/m68000 $(find src -name "m68kmake.c") -o prec-build/m68kmake
           eval gcc $HOST_FLAGS $(find src -name "tmsmake.c") -o prec-build/tmsmake
           eval gcc $HOST_FLAGS $(find src -name "verinfo.c") -o prec-build/verinfo
 
+          rm -f prec-build/host_osd.c
           chmod +x prec-build/*
           ls -lh prec-build/
 
