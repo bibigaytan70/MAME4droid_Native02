@@ -42,7 +42,10 @@ jobs:
           sed -i 's/-ffast-math//g' makefile Makefile 2>/dev/null || true
           sed -i 's/-fvisibility=hidden//g' makefile Makefile 2>/dev/null || true
           
-          # Generar src/mame/tiny.mak exclusivo para KI 1/2, ZN-1/2, Cruis'n USA y California Speed
+          # Añadir --allow-multiple-definition directo en el makefile sin borrar -llog ni -lOpenSLES
+          sed -i 's/-Wl,--fix-cortex-a8/-Wl,--fix-cortex-a8 -Wl,--allow-multiple-definition/g' makefile Makefile 2>/dev/null || true
+          
+          # Generar src/mame/tiny.mak con TODAS las CPUs, chips de sonido y dependencias exactas
           cat << 'EOF' > src/mame/tiny.mak
           MAMESRC = $(SRC)/mame
           MAMEOBJ = $(OBJ)/mame
@@ -59,18 +62,24 @@ jobs:
           CPUS += TMS32031
           CPUS += Z80
           CPUS += M68000
-          CPUS += ADSP2100
+          CPUS += ADSP21XX
+          CPUS += MB88XX
+          CPUS += MCS48
 
           SOUNDS += DAC
           SOUNDS += DMADAC
           SOUNDS += SPU
           SOUNDS += YM2151
           SOUNDS += YMF262
+          SOUNDS += YM2610
+          SOUNDS += YM2610B
+          SOUNDS += YMF271
           SOUNDS += YMZ280B
           SOUNDS += OKIM6295
           SOUNDS += QSOUND
           SOUNDS += C352
           SOUNDS += ICS2115
+          SOUNDS += DISCRETE
           SOUNDS += CUSTOM
           SOUNDS += SAMPLES
 
@@ -84,6 +93,7 @@ jobs:
           	$(AUDIO)/dcs.o \
           	$(AUDIO)/cage.o \
           	$(AUDIO)/taitosnd.o \
+          	$(AUDIO)/taito_zm.o \
           	$(AUDIO)/namco52.o
           EOF
 
@@ -202,7 +212,6 @@ jobs:
             SYMBOLS= \
             DEBUG= \
             AR="$TOOLCHAIN/arm-linux-androideabi-ar" \
-            LDFLAGS="-Wl,--allow-multiple-definition" \
             ARCHOPTS="$NEON_FLAGS"
 
       - name: 6. Extraer libMAME4droid.so generado y verificar símbolos
