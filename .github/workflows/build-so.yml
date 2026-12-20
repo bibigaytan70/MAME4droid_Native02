@@ -26,7 +26,7 @@ jobs:
           ndk-version: r17c
           add-to-path: false
 
-      - name: 4. Crear Toolchain ARMv7 (r17c), generar tiny.c y tiny.mak exactos
+      - name: 4. Crear Toolchain ARMv7 (r17c), generar tiny.c (GAME + SYSTEM) y tiny.mak
         run: |
           NDK_PATH="${{ steps.setup-ndk.outputs.ndk-path }}"
           sudo mkdir -p /C/Android
@@ -97,15 +97,16 @@ jobs:
           	$(AUDIO)/namco52.o
           EOF
 
-          # Generar src/mame/tiny.c automáticamente con TODOS los juegos, clones y BIOS de los 4 drivers
+          # Generar src/mame/tiny.c automáticamente con TODOS los GAME y SYSTEM (BIOS) de los 4 drivers
           cat << 'EOF' > src/mame/tiny.c
           #include "emu.h"
           #define DRIVER(NAME) GAME_EXTERN(NAME);
           DRIVER( ___empty )
           EOF
           
-          grep -hE "^GAME\(" src/mame/drivers/kinst.c src/mame/drivers/zn.c src/mame/drivers/midvunit.c src/mame/drivers/seattle.c \
-            | sed -E 's/^GAME\([[:space:]]*[^,]+,[[:space:]]*([a-zA-Z0-9_]+).*/DRIVER( \1 )/' >> src/mame/tiny.c
+          grep -hE "^(GAME|SYSTEM)\(" src/mame/drivers/kinst.c src/mame/drivers/zn.c src/mame/drivers/midvunit.c src/mame/drivers/seattle.c \
+
+            | sed -E 's/^(GAME|SYSTEM)\([[:space:]]*[^,]+,[[:space:]]*([a-zA-Z0-9_]+).*/DRIVER( \2 )/' >> src/mame/tiny.c
             
           cat << 'EOF' >> src/mame/tiny.c
           #undef DRIVER
@@ -114,14 +115,18 @@ jobs:
           DRIVER( ___empty )
           EOF
           
-          grep -hE "^GAME\(" src/mame/drivers/kinst.c src/mame/drivers/zn.c src/mame/drivers/midvunit.c src/mame/drivers/seattle.c \
-            | sed -E 's/^GAME\([[:space:]]*[^,]+,[[:space:]]*([a-zA-Z0-9_]+).*/DRIVER( \1 )/' >> src/mame/tiny.c
+          grep -hE "^(GAME|SYSTEM)\(" src/mame/drivers/kinst.c src/mame/drivers/zn.c src/mame/drivers/midvunit.c src/mame/drivers/seattle.c \
+
+            | sed -E 's/^(GAME|SYSTEM)\([[:space:]]*[^,]+,[[:space:]]*([a-zA-Z0-9_]+).*/DRIVER( \2 )/' >> src/mame/tiny.c
             
           cat << 'EOF' >> src/mame/tiny.c
           0
           };
           #undef DRIVER
           EOF
+          
+          echo "Drivers y BIOS incluidos en tiny.c:"
+          grep "DRIVER(" src/mame/tiny.c | head -n 30
             
           rm -rf obj/ mametiny
           find . -name "*.o" -type f -delete
