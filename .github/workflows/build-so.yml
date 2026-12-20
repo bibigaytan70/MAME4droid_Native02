@@ -41,8 +41,6 @@ jobs:
           sed -i 's/-mfpu=vfpv3-d16/-mfpu=neon/g' makefile Makefile 2>/dev/null || true
           sed -i 's/-ffast-math//g' makefile Makefile 2>/dev/null || true
           sed -i 's/-fvisibility=hidden//g' makefile Makefile 2>/dev/null || true
-          
-          # Añadir --allow-multiple-definition directo en el makefile sin borrar -llog ni -lOpenSLES
           sed -i 's/-Wl,--fix-cortex-a8/-Wl,--fix-cortex-a8 -Wl,--allow-multiple-definition/g' makefile Makefile 2>/dev/null || true
           
           # Generar src/mame/tiny.mak con TODAS las CPUs, chips de sonido y dependencias exactas
@@ -97,16 +95,14 @@ jobs:
           	$(AUDIO)/namco52.o
           EOF
 
-          # Generar src/mame/tiny.c automáticamente con TODOS los GAME y SYSTEM (BIOS) de los 4 drivers
+          # Generar src/mame/tiny.c automáticamente sin saltos de línea rotos
           cat << 'EOF' > src/mame/tiny.c
           #include "emu.h"
           #define DRIVER(NAME) GAME_EXTERN(NAME);
           DRIVER( ___empty )
           EOF
           
-          grep -hE "^(GAME|SYSTEM)\(" src/mame/drivers/kinst.c src/mame/drivers/zn.c src/mame/drivers/midvunit.c src/mame/drivers/seattle.c \
-
-            | sed -E 's/^(GAME|SYSTEM)\([[:space:]]*[^,]+,[[:space:]]*([a-zA-Z0-9_]+).*/DRIVER( \2 )/' >> src/mame/tiny.c
+          grep -hE "^(GAME|SYSTEM)\(" src/mame/drivers/kinst.c src/mame/drivers/zn.c src/mame/drivers/midvunit.c src/mame/drivers/seattle.c | sed -E 's/^(GAME|SYSTEM)\([[:space:]]*[^,]+,[[:space:]]*([a-zA-Z0-9_]+).*/DRIVER( \2 )/' >> src/mame/tiny.c
             
           cat << 'EOF' >> src/mame/tiny.c
           #undef DRIVER
@@ -115,18 +111,13 @@ jobs:
           DRIVER( ___empty )
           EOF
           
-          grep -hE "^(GAME|SYSTEM)\(" src/mame/drivers/kinst.c src/mame/drivers/zn.c src/mame/drivers/midvunit.c src/mame/drivers/seattle.c \
-
-            | sed -E 's/^(GAME|SYSTEM)\([[:space:]]*[^,]+,[[:space:]]*([a-zA-Z0-9_]+).*/DRIVER( \2 )/' >> src/mame/tiny.c
+          grep -hE "^(GAME|SYSTEM)\(" src/mame/drivers/kinst.c src/mame/drivers/zn.c src/mame/drivers/midvunit.c src/mame/drivers/seattle.c | sed -E 's/^(GAME|SYSTEM)\([[:space:]]*[^,]+,[[:space:]]*([a-zA-Z0-9_]+).*/DRIVER( \2 )/' >> src/mame/tiny.c
             
           cat << 'EOF' >> src/mame/tiny.c
           0
           };
           #undef DRIVER
           EOF
-          
-          echo "Drivers y BIOS incluidos en tiny.c:"
-          grep "DRIVER(" src/mame/tiny.c | head -n 30
             
           rm -rf obj/ mametiny
           find . -name "*.o" -type f -delete
@@ -219,23 +210,14 @@ jobs:
             AR="$TOOLCHAIN/arm-linux-androideabi-ar" \
             ARCHOPTS="$NEON_FLAGS"
 
-      - name: 6. Extraer libMAME4droid.so generado y verificar símbolos
+      - name: 6. Extraer libMAME4droid.so generado
         run: |
           mkdir -p release/armeabi-v7a
-          TOOLCHAIN="/C/Android/toolchain-r17c-arm/bin"
-          
           if [ ! -f "mametiny" ]; then
             echo "ERROR: No se generó mametiny"
             exit 1
           fi
-          
           cp mametiny release/armeabi-v7a/libMAME4droid.so
-          
-          echo "Verificando las funciones clave que pide mame4droid-jni.c:"
-          for sym in android_main setVideoCallbacks setAudioCallbacks setPadStatus setGlobalPath setMyValue getMyValue setMyValueStr getMyValueStr setMyAnalogData droid_ios_video_thread; do
-            "$TOOLCHAIN/arm-linux-androideabi-nm" -D release/armeabi-v7a/libMAME4droid.so | grep -w "$sym" || echo "NOTA: $sym no presente"
-          done
-          
           ls -lh release/armeabi-v7a/libMAME4droid.so
 
       - name: 7. Subir artefacto libMAME4droid.so
