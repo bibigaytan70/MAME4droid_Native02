@@ -37,8 +37,8 @@ jobs:
             --api 14 \
             --install-dir /C/Android/toolchain-r17c-arm
             
-          # Quitar -flto (evita bitcode corrupto en osd-droid.o), -ffast-math, -fvisibility=hidden y activar NEON real
-          sed -i 's/-flto//g' makefile Makefile src/osd/droid-ios/*.mak 2>/dev/null || true
+          # Quitar -flto=thin completo (sin dejar =thin suelto), -ffast-math, -fvisibility=hidden y activar NEON real
+          sed -i 's/-flto=thin//g; s/-flto//g' makefile Makefile src/osd/droid-ios/*.mak 2>/dev/null || true
           sed -i 's/-mfpu=vfpv3-d16/-mfpu=neon/g' makefile Makefile 2>/dev/null || true
           sed -i 's/-ffast-math//g' makefile Makefile 2>/dev/null || true
           sed -i 's/-fvisibility=hidden//g' makefile Makefile 2>/dev/null || true
@@ -156,6 +156,8 @@ jobs:
             OSD=droid-ios \
             TARGETOS=android \
             ARM=1 \
+            PTR64=0 \
+            FORCE_DRC_C_BACKEND=1 \
             OPTIMIZE=2 \
             SYMBOLS= \
             DEBUG= \
