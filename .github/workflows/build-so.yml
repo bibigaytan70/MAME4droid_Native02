@@ -1,42 +1,110 @@
-name: Build ARMv7 MAME4droid Native v2
+name: Build ARMv7 NEON (KI + ZN + Cruis'n + CalSpeed)
 
 on:
-  push:
-    branches: [ "**" ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
-  build-armv7:
-    runs-on: ubuntu-latest
+  build-armv7-neon:
+    runs-on: ubuntu-22.04
 
     steps:
-      - name: Descargar código fuente
+      - name: 1. Clonar código del fork
         uses: actions/checkout@v4
 
-      - name: Instalar Android NDK r21e
-        id: ndk
+      - name: 2. Instalar herramientas base del sistema (incluye libtinfo5 y zlib1g-dev)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential unzip wget python3 libc6-dev libtinfo5 zlib1g-dev
+
+      - name: 3. Instalar Android NDK r17c automáticamente
+        id: setup-ndk
         uses: nttld/setup-ndk@v1
         with:
-          ndk-version: r21e
-          add-to-path: true
+          ndk-version: r17c
+          add-to-path: false
 
-      - name: Compilar herramientas host en prec-build
+      - name: 4. Crear Toolchain ARMv7 (r17c), generar tiny.c completo y carpetas
         run: |
-          sudo apt-get update && sudo apt-get install -y zlib1g-dev
-          mkdir -p prec-build obj/droid-ios/mame/build
+          NDK_PATH="${{ steps.setup-ndk.outputs.ndk-path }}"
+          sudo mkdir -p /C/Android
+          sudo chown -R $USER:$USER /C/Android
+          
+          python3 "$NDK_PATH/build/tools/make_standalone_toolchain.py" \
+            --arch arm \
+            --api 14 \
+            --install-dir /C/Android/toolchain-r17c-arm
+            
+          sed -i 's/-mfpu=vfpv3-d16/-mfpu=neon/g' makefile Makefile 2>/dev/null || true
+          sed -i 's/-ffast-math//g' makefile Makefile 2>/dev/null || true
+          sed -i 's/-fvisibility=hidden//g' makefile Makefile 2>/dev/null || true
+          
+          # Generar src/mame/tiny.c automáticamente con TODOS los juegos, clones y BIOS de los 4 drivers
+          cat << 'EOF' > src/mame/tiny.c
+          #include "emu.h"
+          #define DRIVER(NAME) GAME_EXTERN(NAME);
+          DRIVER( ___empty )
+          EOF
+          
+          grep -hE "^GAME\(" src/mame/drivers/kinst.c src/mame/drivers/zn.c src/mame/drivers/midvunit.c src/mame/drivers/seattle.c \
+            | sed -E 's/^GAME\([[:space:]]*[^,]+,[[:space:]]*([a-zA-Z0-9_]+).*/DRIVER( \1 )/' >> src/mame/tiny.c
+            
+          cat << 'EOF' >> src/mame/tiny.c
+          #undef DRIVER
+          #define DRIVER(NAME) &driver_##NAME,
+          const game_driver * const drivers[] = {
+          DRIVER( ___empty )
+          EOF
+          
+          grep -hE "^GAME\(" src/mame/drivers/kinst.c src/mame/drivers/zn.c src/mame/drivers/midvunit.c src/mame/drivers/seattle.c \
+            | sed -E 's/^GAME\([[:space:]]*[^,]+,[[:space:]]*([a-zA-Z0-9_]+).*/DRIVER( \1 ),/' >> src/mame/tiny.c
+            
+          cat << 'EOF' >> src/mame/tiny.c
+          0
+          };
+          #undef DRIVER
+          EOF
+          
+          echo "Total de drivers incluidos en tiny.c:"
+          grep -c "&driver_" src/mame/tiny.c
+            
+          rm -rf obj/
+          find . -name "*.o" -type f -delete
+          mkdir -p obj/droid-ios/mametiny/mame/{drivers,layout,machine,audio,video}
+          mkdir -p obj/droid-ios/mametiny/build
 
-          cat << 'EOF' > prec-build/host_osd.c
+      - name: 4.5. Precompilar herramientas de host Linux en prec-build
+        run: |
+          mkdir -p prec-build
+          C_HOST_FLAGS='-O2 -DCRLF=2 -DINLINE="static inline" -DLSB_FIRST -DNDEBUG -std=gnu89 -Isrc/lib/util -Isrc/osd -Isrc/osd/droid-ios'
+          
+          eval gcc $C_HOST_FLAGS src/build/file2str.c -o prec-build/file2str
+          eval gcc $C_HOST_FLAGS src/build/verinfo.c -o prec-build/verinfo
+          
+          cat << 'EOF' > /tmp/osd_stub.c
           #include <stdio.h>
           #include <stdlib.h>
           #include <string.h>
+          #include <fcntl.h>
+          #include <unistd.h>
+          #include <sys/stat.h>
           #include "osdcore.h"
+          #include "unicode.h"
 
           void *osd_malloc(size_t size) { return malloc(size); }
-          void *osd_malloc_array(size_t size) { return malloc(size); }
           void osd_free(void *ptr) { free(ptr); }
+          file_error osd_rmfile(const char *filename) { return unlink(filename) == 0 ? FILERR_NONE : FILERR_FAILURE; }
+          int osd_uchar_from_osdchar(unicode_char *uchar, const char *osdchar, size_t count) {
+              if (!osdchar || !*osdchar) return 0;
+              *uchar = (unsigned char)*osdchar;
+              return 1;
+          }
           file_error osd_open(const char *path, UINT32 openflags, osd_file **file, UINT64 *filesize) {
-              const char *mode = (openflags & OPEN_FLAG_WRITE) ? ((openflags & OPEN_FLAG_CREATE) ? "wb+" : "rb+") : "rb";
+              const char *mode = (openflags & OPEN_FLAG_WRITE) ? ((openflags & OPEN_FLAG_READ) ? "w+b" : "wb") : "rb";
               FILE *f = fopen(path, mode);
+              if (!f && (openflags & OPEN_FLAG_CREATE)) f = fopen(path, "w+b");
               if (!f) return FILERR_NOT_FOUND;
               fseek(f, 0, SEEK_END);
               *filesize = ftell(f);
@@ -55,53 +123,95 @@ jobs:
               *actual = fwrite(buffer, 1, length, (FILE *)file);
               return FILERR_NONE;
           }
-          file_error osd_rmfile(const char *filename) { return remove(filename) == 0 ? FILERR_NONE : FILERR_FAILURE; }
-          int osd_uchar_from_osdchar(UINT32 *uchar, const char *osdchar, size_t count) { *uchar = (unsigned char)*osdchar; return 1; }
-          osd_directory_entry *osd_stat(const char *path) { return NULL; }
-          file_error osd_get_full_path(char **dst, const char *path) { *dst = strdup(path); return FILERR_NONE; }
-          const char *osd_get_volume_name(int idx) { return "/"; }
           EOF
 
-          HOST_FLAGS='-O2 -DCRLF=2 -DINLINE="static inline" -DLSB_FIRST -Isrc/lib/util -Isrc/osd -Isrc/osd/droid-ios'
-
-          eval gcc $HOST_FLAGS $(find src -name "file2str.c") -o prec-build/file2str
-          eval gcc $HOST_FLAGS $(find src -name "png2bdc.c") \
-            src/lib/util/png.c src/lib/util/bitmap.c src/lib/util/astring.c \
-            src/lib/util/corefile.c src/lib/util/corestr.c src/lib/util/unicode.c \
-            prec-build/host_osd.c -lz -lm -o prec-build/png2bdc
-          eval gcc $HOST_FLAGS -Isrc/emu/cpu/m68000 $(find src -name "m68kmake.c") -o prec-build/m68kmake
-          eval gcc $HOST_FLAGS $(find src -name "tmsmake.c") -o prec-build/tmsmake
-          eval gcc $HOST_FLAGS $(find src -name "verinfo.c") -o prec-build/verinfo
-
-          rm -f prec-build/host_osd.c
+          UTIL_SRCS=""
+          for f in png bitmap astring corefile corestr unicode unzip pool palette; do
+            [ -f "src/lib/util/${f}.c" ] && UTIL_SRCS="$UTIL_SRCS src/lib/util/${f}.c"
+          done
+          eval gcc $C_HOST_FLAGS src/build/png2bdc.c $UTIL_SRCS /tmp/osd_stub.c -lz -lm -o prec-build/png2bdc
+            
+          if [ -f src/emu/cpu/m68000/m68kmake.c ]; then
+            eval gcc $C_HOST_FLAGS src/emu/cpu/m68000/m68kmake.c -o prec-build/m68kmake
+          fi
+          
+          if [ -f src/emu/cpu/tms32031/tmsmake.c ]; then
+            eval gcc $C_HOST_FLAGS src/emu/cpu/tms32031/tmsmake.c -o prec-build/tmsmake
+          fi
+          
           chmod +x prec-build/*
-          ls -lh prec-build/
 
-      - name: Compilar libMAME4droid.so (Solo ARMv7)
+      - name: 5. Compilar núcleos y drivers (Solo ARMv7 + NEON)
         run: |
-          NDK_BIN="${{ steps.ndk.outputs.ndk-path }}/toolchains/llvm/prebuilt/linux-x86_64/bin"
-
-          make -f makefile \
-            CC="$NDK_BIN/armv7a-linux-androideabi21-clang" \
-            LD="$NDK_BIN/armv7a-linux-androideabi21-clang++" \
-            AR="$NDK_BIN/arm-linux-androideabi-ar" \
-            STRIP="$NDK_BIN/arm-linux-androideabi-strip" \
+          TOOLCHAIN="/C/Android/toolchain-r17c-arm/bin"
+          export PATH="$TOOLCHAIN:$PATH"
+          
+          NEON_FLAGS="-march=armv7-a -mfpu=neon -mfloat-abi=softfp -fno-strict-aliasing -DNDEBUG"
+          
+          make -j$(nproc) \
+            TARGET=mame \
+            SUBTARGET=tiny \
+            OSD=droid-ios \
             TARGETOS=android \
-            CROSS_BUILD=1 \
-            ARCH=arm \
-            SUBARCH=armv7-a \
-            ARM_NEON=1 \
-            PTR64=0 \
-            -j$(nproc)
+            ARM=1 \
+            OPTIMIZE=2 \
+            SYMBOLS= \
+            DEBUG= \
+            CC="$TOOLCHAIN/arm-linux-androideabi-clang" \
+            CXX="$TOOLCHAIN/arm-linux-androideabi-clang++" \
+            LD="$TOOLCHAIN/arm-linux-androideabi-clang++" \
+            AR="$TOOLCHAIN/arm-linux-androideabi-ar" \
+            ARCHOPTS="$NEON_FLAGS"
 
-      - name: Organizar libMAME4droid.so compilado
+      - name: 6. Enlazar libMAME4droid.so con C++ estático y verificar símbolos
         run: |
-          mkdir -p out_armv7
-          find . -maxdepth 4 -name "libMAME4droid*.so" -exec cp -vf {} out_armv7/libMAME4droid-arm7.so \;
-          ls -lh out_armv7/
+          mkdir -p release/armeabi-v7a
+          TOOLCHAIN="/C/Android/toolchain-r17c-arm/bin"
+          OBJ_DIR="obj/droid-ios/mametiny"
+          
+          OSD_OBJS=$(find "$OBJ_DIR/osd" -name "*.o")
+          MAME_OBJS=$(find "$OBJ_DIR/mame" -name "*.o")
+          
+          "$TOOLCHAIN/arm-linux-androideabi-clang++" \
+            -shared -Wl,-soname,libMAME4droid.so \
+            -Wl,--export-dynamic \
+            -static-libstdc++ \
+            -march=armv7-a -mfpu=neon -mfloat-abi=softfp \
+            -o release/armeabi-v7a/libMAME4droid.so \
+            "$OBJ_DIR/version.o" \
+            $OSD_OBJS \
+            $MAME_OBJS \
+            -Wl,--start-group \
+            "$OBJ_DIR/libemu.a" \
+            "$OBJ_DIR/libcpu.a" \
+            "$OBJ_DIR/libdasm.a" \
+            "$OBJ_DIR/libsound.a" \
+            "$OBJ_DIR/libutil.a" \
+            "$OBJ_DIR/libexpat.a" \
+            "$OBJ_DIR/libsoftfloat.a" \
+            "$OBJ_DIR/libocore.a" \
+            "$OBJ_DIR/libhqx.a" \
+            -Wl,--end-group \
+            -llog -lz -lm -ldl -lGLESv1_CM -lGLESv2 -landroid
+            
+          "$TOOLCHAIN/arm-linux-androideabi-strip" --strip-unneeded release/armeabi-v7a/libMAME4droid.so
+          
+          echo "Verificando las 14 funciones que pide mame4droid-jni.c:"
+          for sym in android_main setVideoCallbacks setAudioCallbacks setPadStatus setGlobalPath setMyValue getMyValue setMyValueStr getMyValueStr setMyAnalogData droid_ios_video_thread netplayInit setNetplayCallbacks setSAFCallbacks; do
+            "$TOOLCHAIN/arm-linux-androideabi-nm" -D release/armeabi-v7a/libMAME4droid.so | grep -w "$sym" || echo "NOTA: $sym no presente"
+          done
+          
+          ls -lh release/armeabi-v7a/libMAME4droid.so
 
-      - name: Subir libMAME4droid-arm7.so
+      - name: 7. Subir artefacto libMAME4droid.so
         uses: actions/upload-artifact@v4
         with:
-          name: libMAME4droid-arm7
-          path: out_armv7/libMAME4droid-arm7.so
+          name: libMAME4droid-armv7-neon-custom
+          path: release/armeabi-v7a/libMAME4droid.so
+
+      - name: 8. Publicar libMAME4droid.so automáticamente en Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0-armv7-neon
+          name: libMAME4droid ARMv7 NEON (KI + ZN + Cruis'n + CalSpeed)
+          files: release/armeabi-v7a/libMAME4droid.so
