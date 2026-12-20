@@ -59,7 +59,7 @@ jobs:
           EOF
           
           grep -hE "^GAME\(" src/mame/drivers/kinst.c src/mame/drivers/zn.c src/mame/drivers/midvunit.c src/mame/drivers/seattle.c \
-            | sed -E 's/^GAME\([[:space:]]*[^,]+,[[:space:]]*([a-zA-Z0-9_]+).*/DRIVER( \1 ),/' >> src/mame/tiny.c
+            | sed -E 's/^GAME\([[:space:]]*[^,]+,[[:space:]]*([a-zA-Z0-9_]+).*/DRIVER( \1 )/' >> src/mame/tiny.c
             
           cat << 'EOF' >> src/mame/tiny.c
           0
@@ -68,7 +68,7 @@ jobs:
           EOF
           
           echo "Total de drivers incluidos en tiny.c:"
-          grep -c "&driver_" src/mame/tiny.c
+          grep -c "DRIVER(" src/mame/tiny.c
             
           rm -rf obj/
           find . -name "*.o" -type f -delete
