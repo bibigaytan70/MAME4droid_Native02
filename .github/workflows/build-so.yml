@@ -201,6 +201,7 @@ jobs:
             OPTIMIZE=2 \
             SYMBOLS= \
             DEBUG= \
+            AR="$TOOLCHAIN/arm-linux-androideabi-ar" \
             LDFLAGS="-Wl,--allow-multiple-definition" \
             ARCHOPTS="$NEON_FLAGS"
 
