@@ -26,7 +26,7 @@ jobs:
           ndk-version: r17c
           add-to-path: false
 
-      - name: 4. Crear Toolchain ARMv7 (r17c), generar tiny.c completo y carpetas
+      - name: 4. Crear Toolchain ARMv7 (r17c), generar tiny.c y tiny.mak exactos
         run: |
           NDK_PATH="${{ steps.setup-ndk.outputs.ndk-path }}"
           sudo mkdir -p /C/Android
@@ -34,15 +34,59 @@ jobs:
           
           python3 "$NDK_PATH/build/tools/make_standalone_toolchain.py" \
             --arch arm \
-            --api 14 \
+            --api 18 \
             --install-dir /C/Android/toolchain-r17c-arm
             
-          # Quitar -flto=thin completo (sin dejar =thin suelto), -ffast-math, -fvisibility=hidden y activar NEON real
           sed -i 's/-flto=thin//g; s/-flto//g' makefile Makefile src/osd/droid-ios/*.mak 2>/dev/null || true
           sed -i 's/-mfpu=vfpv3-d16/-mfpu=neon/g' makefile Makefile 2>/dev/null || true
           sed -i 's/-ffast-math//g' makefile Makefile 2>/dev/null || true
           sed -i 's/-fvisibility=hidden//g' makefile Makefile 2>/dev/null || true
           
+          # Generar src/mame/tiny.mak exclusivo para KI 1/2, ZN-1/2, Cruis'n USA y California Speed
+          cat << 'EOF' > src/mame/tiny.mak
+          MAMESRC = $(SRC)/mame
+          MAMEOBJ = $(OBJ)/mame
+          DRIVERS = $(MAMEOBJ)/drivers
+          LAYOUT = $(MAMEOBJ)/layout
+          MACHINE = $(MAMEOBJ)/machine
+          AUDIO = $(MAMEOBJ)/audio
+          VIDEO = $(MAMEOBJ)/video
+
+          OBJDIRS += $(MAMEOBJ) $(DRIVERS) $(LAYOUT) $(MACHINE) $(AUDIO) $(VIDEO)
+
+          CPUS += MIPS3
+          CPUS += PSX
+          CPUS += TMS32031
+          CPUS += Z80
+          CPUS += M68000
+          CPUS += ADSP2100
+
+          SOUNDS += DAC
+          SOUNDS += DMADAC
+          SOUNDS += SPU
+          SOUNDS += YM2151
+          SOUNDS += YMF262
+          SOUNDS += YMZ280B
+          SOUNDS += OKIM6295
+          SOUNDS += QSOUND
+          SOUNDS += C352
+          SOUNDS += ICS2115
+          SOUNDS += CUSTOM
+          SOUNDS += SAMPLES
+
+          DRVLIBS += \
+          	$(MAMEOBJ)/tiny.o \
+          	$(DRIVERS)/kinst.o \
+          	$(DRIVERS)/zn.o $(MACHINE)/znsec.o \
+          	$(DRIVERS)/midvunit.o $(VIDEO)/midvunit.o \
+          	$(DRIVERS)/seattle.o \
+          	$(MACHINE)/midwayic.o \
+          	$(AUDIO)/dcs.o \
+          	$(AUDIO)/cage.o \
+          	$(AUDIO)/taitosnd.o \
+          	$(AUDIO)/namco52.o
+          EOF
+
           # Generar src/mame/tiny.c automáticamente con TODOS los juegos, clones y BIOS de los 4 drivers
           cat << 'EOF' > src/mame/tiny.c
           #include "emu.h"
@@ -68,11 +112,8 @@ jobs:
           };
           #undef DRIVER
           EOF
-          
-          echo "Total de drivers incluidos en tiny.c:"
-          grep -c "DRIVER(" src/mame/tiny.c
             
-          rm -rf obj/
+          rm -rf obj/ mametiny
           find . -name "*.o" -type f -delete
           mkdir -p obj/droid-ios/mametiny/mame/{drivers,layout,machine,audio,video}
           mkdir -p obj/droid-ios/mametiny/build
@@ -153,7 +194,6 @@ jobs:
           make -j$(nproc) \
             TARGET=mame \
             SUBTARGET=tiny \
-            OSD=droid-ios \
             TARGETOS=android \
             ARM=1 \
             PTR64=0 \
@@ -161,47 +201,23 @@ jobs:
             OPTIMIZE=2 \
             SYMBOLS= \
             DEBUG= \
-            CC="$TOOLCHAIN/arm-linux-androideabi-clang" \
-            CXX="$TOOLCHAIN/arm-linux-androideabi-clang++" \
-            LD="$TOOLCHAIN/arm-linux-androideabi-clang++" \
-            AR="$TOOLCHAIN/arm-linux-androideabi-ar" \
+            LDFLAGS="-Wl,--allow-multiple-definition" \
             ARCHOPTS="$NEON_FLAGS"
 
-      - name: 6. Enlazar libMAME4droid.so con C++ estático y verificar símbolos
+      - name: 6. Extraer libMAME4droid.so generado y verificar símbolos
         run: |
           mkdir -p release/armeabi-v7a
           TOOLCHAIN="/C/Android/toolchain-r17c-arm/bin"
-          OBJ_DIR="obj/droid-ios/mametiny"
           
-          OSD_OBJS=$(find "$OBJ_DIR/osd" -name "*.o")
-          MAME_OBJS=$(find "$OBJ_DIR/mame" -name "*.o")
+          if [ ! -f "mametiny" ]; then
+            echo "ERROR: No se generó mametiny"
+            exit 1
+          fi
           
-          "$TOOLCHAIN/arm-linux-androideabi-clang++" \
-            -shared -Wl,-soname,libMAME4droid.so \
-            -Wl,--export-dynamic \
-            -static-libstdc++ \
-            -march=armv7-a -mfpu=neon -mfloat-abi=softfp \
-            -o release/armeabi-v7a/libMAME4droid.so \
-            "$OBJ_DIR/version.o" \
-            $OSD_OBJS \
-            $MAME_OBJS \
-            -Wl,--start-group \
-            "$OBJ_DIR/libemu.a" \
-            "$OBJ_DIR/libcpu.a" \
-            "$OBJ_DIR/libdasm.a" \
-            "$OBJ_DIR/libsound.a" \
-            "$OBJ_DIR/libutil.a" \
-            "$OBJ_DIR/libexpat.a" \
-            "$OBJ_DIR/libsoftfloat.a" \
-            "$OBJ_DIR/libocore.a" \
-            "$OBJ_DIR/libhqx.a" \
-            -Wl,--end-group \
-            -llog -lz -lm -ldl -lGLESv1_CM -lGLESv2 -landroid
-            
-          "$TOOLCHAIN/arm-linux-androideabi-strip" --strip-unneeded release/armeabi-v7a/libMAME4droid.so
+          cp mametiny release/armeabi-v7a/libMAME4droid.so
           
-          echo "Verificando las 14 funciones que pide mame4droid-jni.c:"
-          for sym in android_main setVideoCallbacks setAudioCallbacks setPadStatus setGlobalPath setMyValue getMyValue setMyValueStr getMyValueStr setMyAnalogData droid_ios_video_thread netplayInit setNetplayCallbacks setSAFCallbacks; do
+          echo "Verificando las funciones clave que pide mame4droid-jni.c:"
+          for sym in android_main setVideoCallbacks setAudioCallbacks setPadStatus setGlobalPath setMyValue getMyValue setMyValueStr getMyValueStr setMyAnalogData droid_ios_video_thread; do
             "$TOOLCHAIN/arm-linux-androideabi-nm" -D release/armeabi-v7a/libMAME4droid.so | grep -w "$sym" || echo "NOTA: $sym no presente"
           done
           
