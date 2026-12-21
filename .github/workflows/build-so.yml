@@ -26,7 +26,7 @@ jobs:
           ndk-version: r17c
           add-to-path: false
 
-      - name: 4. Crear Toolchain ARMv7 (r17c), generar tiny.c (GAME + SYSTEM) y tiny.mak
+      - name: 4. Crear Toolchain ARMv7 (r17c), parchar myosd_reload, tiny.c y tiny.mak
         run: |
           NDK_PATH="${{ steps.setup-ndk.outputs.ndk-path }}"
           sudo mkdir -p /C/Android
@@ -37,6 +37,10 @@ jobs:
             --api 18 \
             --install-dir /C/Android/toolchain-r17c-arm
             
+          # Declarar myosd_reload para que uimenu.c compile con myosd.h / osd-droid.c de 2020
+          grep -q "myosd_reload" src/osd/droid-ios/myosd.h || sed -i 's/#endif/extern int myosd_reload;\n#endif/' src/osd/droid-ios/myosd.h
+          grep -q "myosd_reload" src/osd/droid-ios/osd-droid.c || echo "int myosd_reload = 0;" >> src/osd/droid-ios/osd-droid.c
+
           sed -i 's/-flto=thin//g; s/-flto//g' makefile Makefile src/osd/droid-ios/*.mak 2>/dev/null || true
           sed -i 's/-mfpu=vfpv3-d16/-mfpu=neon/g' makefile Makefile 2>/dev/null || true
           sed -i 's/-ffast-math//g' makefile Makefile 2>/dev/null || true
@@ -95,7 +99,7 @@ jobs:
           	$(AUDIO)/namco52.o
           EOF
 
-          # Generar src/mame/tiny.c automáticamente sin saltos de línea rotos
+          # Generar src/mame/tiny.c automáticamente con TODOS los GAME y SYSTEM (BIOS) de los 4 drivers
           cat << 'EOF' > src/mame/tiny.c
           #include "emu.h"
           #define DRIVER(NAME) GAME_EXTERN(NAME);
