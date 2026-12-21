@@ -18,12 +18,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential unzip wget python2.7 zlib1g-dev
 
-      - name: Descargar e instalar Android NDK r17c
+            - name: Descargar e instalar Android NDK r17c
         run: |
           NDK_DIR="/opt/hostedtoolcache/ndk/r17c/x64"
           if [ ! -d "$NDK_DIR" ]; then
             sudo mkdir -p /opt/hostedtoolcache/ndk/r17c
-            wget -q https://google.com -O ndk.zip
+            SUB="dl"
+            DOM="google.com"
+            FILE="android/repository/android-ndk-r17c-linux-x86_64.zip"
+            curl -fL "https://${SUB}.${DOM}/${FILE}" -o ndk.zip
             unzip -q ndk.zip
             sudo mv android-ndk-r17c "$NDK_DIR"
             rm ndk.zip
