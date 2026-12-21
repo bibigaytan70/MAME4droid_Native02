@@ -42,11 +42,12 @@ jobs:
             --install-dir "$HOME/android-toolchain"
           echo "TOOLCHAIN=$HOME/android-toolchain" >> $GITHUB_ENV
 
-      - name: Filtrar ROMs seleccionadas en mame.lst y configurar Makefile
+      - name: Filtrar ROMs seleccionadas y reparar rutas en makefile
         run: |
           python3 << 'EOF' 2>&1 | tee "$GITHUB_WORKSPACE/python_setup.log"
           import os
           import glob
+          import re
 
           makefile_path = None
           for r, dirs, files in os.walk("."):
@@ -57,22 +58,26 @@ jobs:
                       candidate = os.path.join(r, fname)
                       with open(candidate, "r", encoding="utf-8", errors="ignore") as f:
                           txt = f.read()
-                      if "TARGET" in txt or "SUBTARGET" in txt or "OSD" in txt or "MAME" in txt.upper():
+                      if "TARGET" in txt or "OSD" in txt or "MAME" in txt.upper():
                           makefile_path = candidate
                           break
               if makefile_path:
                   break
 
-          if not makefile_path:
-              print("ERROR: No se encontro Makefile de MAME. Estructura del repo:")
-              for r, dirs, files in os.walk("."):
-                  if ".git" not in r:
-                      print(r, files[:15])
-              raise FileNotFoundError("No se encontro el Makefile principal de MAME")
-
           root_dir = os.path.dirname(makefile_path)
           print(f"Makefile encontrado en: {makefile_path}")
 
+          # Detectar el OSD real disponible en src/osd/
+          osd_dir = os.path.join(root_dir, "src", "osd")
+          detected_osd = "android"
+          if os.path.isdir(osd_dir):
+              osd_candidates = [d for d in os.listdir(osd_dir) if os.path.isdir(os.path.join(osd_dir, d)) and d not in ("windows", "sdl", "osdmini")]
+              print(f"Carpetas en src/osd: {os.listdir(osd_dir)}")
+              if osd_candidates:
+                  detected_osd = osd_candidates[0]
+          print(f"Usando OSD={detected_osd}")
+
+          # Filtrar mame.lst con las ROMs elegidas
           target_roms = {
               "___empty",
               "kinst", "kinst13", "kinst14", "kinst2", "kinst210", "kinst211", "kinst213",
@@ -99,25 +104,25 @@ jobs:
                   f.writelines(new_lines)
               print(f"Filtrado mame.lst completado en: {lst_path}")
 
+          # Limpiar rutas fijas de Windows (/C/Android/...) en el makefile
           with open(makefile_path, "r", encoding="utf-8", errors="ignore") as f:
               mk_content = f.read()
 
-          header = "\n".join([
-              "CC = arm-linux-androideabi-clang",
-              "CXX = arm-linux-androideabi-clang++",
-              "LD = arm-linux-androideabi-clang++",
-              "AR = arm-linux-androideabi-ar",
-              ""
-          ])
+          mk_content = re.sub(r'/C/Android/[^/\s]+/bin/', '', mk_content)
+          mk_content = re.sub(r'C:/Android/[^/\s]+/bin/', '', mk_content)
+          mk_content = mk_content.replace("arm-linux-androideabi-ar.exe", "arm-linux-androideabi-ar")
+          mk_content = mk_content.replace("arm-linux-androideabi-clang.exe", "arm-linux-androideabi-clang")
+          mk_content = mk_content.replace("arm-linux-androideabi-clang++.exe", "arm-linux-androideabi-clang++")
 
           with open(makefile_path, "w", encoding="utf-8") as f:
-              f.write(header + mk_content)
+              f.write(mk_content)
 
           with open(os.environ["GITHUB_ENV"], "a") as env_f:
               env_f.write(f"MAME_MAKE_DIR={root_dir}\n")
               env_f.write(f"MAME_MAKE_FILE={os.path.basename(makefile_path)}\n")
+              env_f.write(f"MAME_OSD={detected_osd}\n")
 
-          print("Configuracion lista.")
+          print("Makefile reparado y listo.")
           EOF
       - name: Compilar libMAME4droid.so (armeabi-v7a)
         run: |
@@ -129,7 +134,7 @@ jobs:
 
           make -f "$MAME_MAKE_FILE" -j$(nproc) \
             TARGET=mame \
-            OSD=droid \
+            OSD="$MAME_OSD" \
             TARGETOS=android \
             ARCHOPTS="-march=armv7-a -mfloat-abi=softfp -mfpu=neon -O3 -fomit-frame-pointer" \
             LDFLAGS="-llog -lz -ldl -lm -shared -Wl,--no-undefined" 2>&1 | tee "$LOG_FILE"
@@ -154,10 +159,8 @@ jobs:
             echo "--- ULTIMAS 80 LINEAS DE COMPILACION ---" >> "$REPORT_FILE"
             tail -n 80 "$LOG_FILE" >> "$REPORT_FILE"
           elif [ -f "$PY_LOG" ]; then
-            echo "--- ERROR EN CONFIGURACION PREVIA (PYTHON/MAKEFILE) ---" >> "$REPORT_FILE"
+            echo "--- ERROR EN CONFIGURACION PREVIA ---" >> "$REPORT_FILE"
             cat "$PY_LOG" >> "$REPORT_FILE"
-          else
-            echo "El proceso fallo en la descarga del NDK o dependencias iniciales." >> "$REPORT_FILE"
           fi
 
       - name: Subir reporte TXT de error (solo si falla)
@@ -181,3 +184,5 @@ jobs:
           name: MAME4droid-3D-Custom-armv7
           path: output_so/*.so
           if-no-files-found: error
+
+
