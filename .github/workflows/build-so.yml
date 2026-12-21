@@ -26,7 +26,7 @@ jobs:
           ndk-version: r17c
           add-to-path: false
 
-      - name: 4. Crear Toolchain ARMv7 (r17c), parchar pila pthread, headers y tiny.c
+      - name: 4. Crear Toolchain ARMv7 (r17c), recortar mamedriv.c y mame.mak
         run: |
           NDK_PATH="${{ steps.setup-ndk.outputs.ndk-path }}"
           sudo mkdir -p /C/Android
@@ -40,7 +40,7 @@ jobs:
           # Corregir #include "droidos.h" -> "osdos.h" en osdwork.c antiguo
           sed -i 's/"droidos\.h"/"osdos.h"/g; s/<droidos\.h>/"osdos.h"/g' src/osd/droid-ios/osdwork.c 2>/dev/null || true
 
-          # Aumentar pila de pthread a 8 MB en osd-droid.c para evitar Stack Overflow en Android moderno (ARMv7)
+          # Aumentar pila de pthread a 8 MB en osd-droid.c para evitar Stack Overflow en ARMv7
           python3 -c '
           p = "src/osd/droid-ios/osd-droid.c"
           txt = open(p).read()
@@ -48,7 +48,6 @@ jobs:
           new = "pthread_attr_t attr; pthread_attr_init(&attr); pthread_attr_setstacksize(&attr, 8*1024*1024); pthread_create(&main_tid, &attr,"
           if old in txt:
               open(p, "w").write(txt.replace(old, new))
-              print("Pila pthread aumentada a 8MB en osd-droid.c")
           '
 
           # Declarar myosd_reload para uimenu.c
@@ -60,8 +59,8 @@ jobs:
           sed -i 's/-ffast-math//g' makefile Makefile 2>/dev/null || true
           sed -i 's/-fvisibility=hidden//g' makefile Makefile 2>/dev/null || true
           
-          # Generar src/mame/tiny.mak con TODAS las CPUs, chips de sonido y dependencias exactas
-          cat << 'EOF' > src/mame/tiny.mak
+          # Escribir src/mame/mame.mak recortado exclusivamente a tus 4 sistemas (mantiene estructura oficial TARGET=mame)
+          cat << 'EOF' > src/mame/mame.mak
           MAMESRC = $(SRC)/mame
           MAMEOBJ = $(OBJ)/mame
           DRIVERS = $(MAMEOBJ)/drivers
@@ -99,7 +98,7 @@ jobs:
           SOUNDS += SAMPLES
 
           DRVLIBS += \
-          	$(MAMEOBJ)/tiny.o \
+          	$(MAMEOBJ)/mamedriv.o \
           	$(DRIVERS)/kinst.o \
           	$(DRIVERS)/zn.o $(MACHINE)/znsec.o \
           	$(DRIVERS)/midvunit.o $(VIDEO)/midvunit.o \
@@ -112,34 +111,34 @@ jobs:
           	$(AUDIO)/namco52.o
           EOF
 
-          # Generar src/mame/tiny.c con ___empty AL FINAL (orden oficial de MAME 0.139u1)
-          cat << 'EOF' > src/mame/tiny.c
+          # Escribir src/mame/mamedriv.c con TODOS los GAME y SYSTEM de tus 4 sistemas + ___empty al final
+          cat << 'EOF' > src/mame/mamedriv.c
           #include "emu.h"
           #define DRIVER(NAME) GAME_EXTERN(NAME);
           EOF
           
-          grep -hE "^(GAME|SYSTEM)\(" src/mame/drivers/kinst.c src/mame/drivers/zn.c src/mame/drivers/midvunit.c src/mame/drivers/seattle.c | sed -E 's/^(GAME|SYSTEM)\([[:space:]]*[^,]+,[[:space:]]*([a-zA-Z0-9_]+).*/DRIVER( \2 )/' >> src/mame/tiny.c
-          echo "DRIVER( ___empty )" >> src/mame/tiny.c
+          grep -hE "^(GAME|SYSTEM)\(" src/mame/drivers/kinst.c src/mame/drivers/zn.c src/mame/drivers/midvunit.c src/mame/drivers/seattle.c | sed -E 's/^(GAME|SYSTEM)\([[:space:]]*[^,]+,[[:space:]]*([a-zA-Z0-9_]+).*/DRIVER( \2 )/' >> src/mame/mamedriv.c
+          echo "DRIVER( ___empty )" >> src/mame/mamedriv.c
             
-          cat << 'EOF' >> src/mame/tiny.c
+          cat << 'EOF' >> src/mame/mamedriv.c
           #undef DRIVER
           #define DRIVER(NAME) &driver_##NAME,
           const game_driver * const drivers[] = {
           EOF
           
-          grep -hE "^(GAME|SYSTEM)\(" src/mame/drivers/kinst.c src/mame/drivers/zn.c src/mame/drivers/midvunit.c src/mame/drivers/seattle.c | sed -E 's/^(GAME|SYSTEM)\([[:space:]]*[^,]+,[[:space:]]*([a-zA-Z0-9_]+).*/DRIVER( \2 )/' >> src/mame/tiny.c
+          grep -hE "^(GAME|SYSTEM)\(" src/mame/drivers/kinst.c src/mame/drivers/zn.c src/mame/drivers/midvunit.c src/mame/drivers/seattle.c | sed -E 's/^(GAME|SYSTEM)\([[:space:]]*[^,]+,[[:space:]]*([a-zA-Z0-9_]+).*/DRIVER( \2 )/' >> src/mame/mamedriv.c
             
-          cat << 'EOF' >> src/mame/tiny.c
+          cat << 'EOF' >> src/mame/mamedriv.c
           DRIVER( ___empty )
           0
           };
           #undef DRIVER
           EOF
             
-          rm -rf obj/ mametiny
+          rm -rf obj/ mame libMAME4droid.so
           find . -name "*.o" -type f -delete
-          mkdir -p obj/droid-ios/mametiny/mame/{drivers,layout,machine,audio,video}
-          mkdir -p obj/droid-ios/mametiny/build
+          mkdir -p obj/droid-ios/mame/mame/{drivers,layout,machine,audio,video}
+          mkdir -p obj/droid-ios/mame/build
       - name: 4.5. Precompilar herramientas de host Linux en prec-build
         run: |
           mkdir -p prec-build
@@ -206,7 +205,7 @@ jobs:
           
           chmod +x prec-build/*
 
-      - name: 5. Compilar núcleos y drivers (Solo ARMv7 + NEON)
+      - name: 5. Compilar TARGET=mame (Solo tus 4 sistemas + ARMv7 NEON)
         run: |
           TOOLCHAIN="/C/Android/toolchain-r17c-arm/bin"
           export PATH="$TOOLCHAIN:$PATH"
@@ -215,7 +214,6 @@ jobs:
           
           make -j$(nproc) \
             TARGET=mame \
-            SUBTARGET=tiny \
             TARGETOS=android \
             ARM=1 \
             PTR64=0 \
@@ -229,11 +227,14 @@ jobs:
       - name: 6. Extraer libMAME4droid.so generado
         run: |
           mkdir -p release/armeabi-v7a
-          if [ ! -f "mametiny" ]; then
-            echo "ERROR: No se generó mametiny"
+          SO_PATH=$(find . -maxdepth 2 -type f \( -name "libMAME4droid.so" -o -name "mame" \) ! -path "./prec-build/*" | head -n 1)
+          
+          if [ -z "$SO_PATH" ]; then
+            echo "ERROR: No se generó el binario"
             exit 1
           fi
-          cp mametiny release/armeabi-v7a/libMAME4droid.so
+          
+          cp "$SO_PATH" release/armeabi-v7a/libMAME4droid.so
           ls -lh release/armeabi-v7a/libMAME4droid.so
 
       - name: 7. Subir artefacto libMAME4droid.so
@@ -248,3 +249,4 @@ jobs:
           tag_name: v1.0-armv7-neon
           name: libMAME4droid ARMv7 NEON (KI + ZN + Cruis'n + CalSpeed)
           files: release/armeabi-v7a/libMAME4droid.so
+
