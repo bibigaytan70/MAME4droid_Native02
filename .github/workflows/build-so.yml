@@ -18,7 +18,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential unzip wget python2.7 zlib1g-dev
 
-            - name: Descargar e instalar Android NDK r17c
+                steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+
+      - name: Instalar dependencias del sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential unzip wget python2.7 zlib1g-dev
+
+      - name: Descargar e instalar Android NDK r17c
         run: |
           NDK_DIR="/opt/hostedtoolcache/ndk/r17c/x64"
           if [ ! -d "$NDK_DIR" ]; then
@@ -32,6 +41,15 @@ jobs:
             rm ndk.zip
           fi
           echo "NDK_PATH=$NDK_DIR" >> $GITHUB_ENV
+
+      - name: Preparar Toolchain Standalone ARMv7 (API 21)
+        run: |
+          python2.7 "$NDK_PATH/build/tools/make_standalone_toolchain.py" \
+            --arch arm \
+            --api 21 \
+            --stl=gnustl \
+            --install-dir "$HOME/android-toolchain"
+          echo "TOOLCHAIN=$HOME/android-toolchain" >> $GITHUB_ENV
 
       - name: Preparar Toolchain Standalone ARMv7 (API 21)
         run: |
