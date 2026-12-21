@@ -26,7 +26,7 @@ jobs:
           ndk-version: r17c
           add-to-path: false
 
-      - name: 4. Crear Toolchain ARMv7 (r17c), parchar headers y generar tiny.c / tiny.mak
+      - name: 4. Crear Toolchain ARMv7 (r17c), parchar pila pthread, headers y tiny.c
         run: |
           NDK_PATH="${{ steps.setup-ndk.outputs.ndk-path }}"
           sudo mkdir -p /C/Android
@@ -37,8 +37,19 @@ jobs:
             --api 18 \
             --install-dir /C/Android/toolchain-r17c-arm
             
-          # Corregir #include "droidos.h" -> "osdos.h" en osdwork.c antiguo para que compile limpio sin conflictos
+          # Corregir #include "droidos.h" -> "osdos.h" en osdwork.c antiguo
           sed -i 's/"droidos\.h"/"osdos.h"/g; s/<droidos\.h>/"osdos.h"/g' src/osd/droid-ios/osdwork.c 2>/dev/null || true
+
+          # Aumentar pila de pthread a 8 MB en osd-droid.c para evitar Stack Overflow en Android moderno (ARMv7)
+          python3 -c '
+          p = "src/osd/droid-ios/osd-droid.c"
+          txt = open(p).read()
+          old = "pthread_create(&main_tid, NULL,"
+          new = "pthread_attr_t attr; pthread_attr_init(&attr); pthread_attr_setstacksize(&attr, 8*1024*1024); pthread_create(&main_tid, &attr,"
+          if old in txt:
+              open(p, "w").write(txt.replace(old, new))
+              print("Pila pthread aumentada a 8MB en osd-droid.c")
+          '
 
           # Declarar myosd_reload para uimenu.c
           grep -q "myosd_reload" src/osd/droid-ios/myosd.h || sed -i 's/#endif/extern int myosd_reload;\n#endif/' src/osd/droid-ios/myosd.h
@@ -101,25 +112,25 @@ jobs:
           	$(AUDIO)/namco52.o
           EOF
 
-          # Generar src/mame/tiny.c automáticamente con TODOS los GAME y SYSTEM (BIOS) de los 4 drivers
+          # Generar src/mame/tiny.c con ___empty AL FINAL (orden oficial de MAME 0.139u1)
           cat << 'EOF' > src/mame/tiny.c
           #include "emu.h"
           #define DRIVER(NAME) GAME_EXTERN(NAME);
-          DRIVER( ___empty )
           EOF
           
           grep -hE "^(GAME|SYSTEM)\(" src/mame/drivers/kinst.c src/mame/drivers/zn.c src/mame/drivers/midvunit.c src/mame/drivers/seattle.c | sed -E 's/^(GAME|SYSTEM)\([[:space:]]*[^,]+,[[:space:]]*([a-zA-Z0-9_]+).*/DRIVER( \2 )/' >> src/mame/tiny.c
+          echo "DRIVER( ___empty )" >> src/mame/tiny.c
             
           cat << 'EOF' >> src/mame/tiny.c
           #undef DRIVER
           #define DRIVER(NAME) &driver_##NAME,
           const game_driver * const drivers[] = {
-          DRIVER( ___empty )
           EOF
           
           grep -hE "^(GAME|SYSTEM)\(" src/mame/drivers/kinst.c src/mame/drivers/zn.c src/mame/drivers/midvunit.c src/mame/drivers/seattle.c | sed -E 's/^(GAME|SYSTEM)\([[:space:]]*[^,]+,[[:space:]]*([a-zA-Z0-9_]+).*/DRIVER( \2 )/' >> src/mame/tiny.c
             
           cat << 'EOF' >> src/mame/tiny.c
+          DRIVER( ___empty )
           0
           };
           #undef DRIVER
@@ -129,7 +140,6 @@ jobs:
           find . -name "*.o" -type f -delete
           mkdir -p obj/droid-ios/mametiny/mame/{drivers,layout,machine,audio,video}
           mkdir -p obj/droid-ios/mametiny/build
-
       - name: 4.5. Precompilar herramientas de host Linux en prec-build
         run: |
           mkdir -p prec-build
