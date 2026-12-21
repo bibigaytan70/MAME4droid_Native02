@@ -26,7 +26,7 @@ jobs:
           ndk-version: r17c
           add-to-path: false
 
-      - name: 4. Crear Toolchain ARMv7 (r17c), recortar mamedriv.c y mame.mak
+      - name: 4. Crear Toolchain ARMv7 (r17c), parchar señales/pila y recortar mamedriv.c
         run: |
           NDK_PATH="${{ steps.setup-ndk.outputs.ndk-path }}"
           sudo mkdir -p /C/Android
@@ -40,14 +40,28 @@ jobs:
           # Corregir #include "droidos.h" -> "osdos.h" en osdwork.c antiguo
           sed -i 's/"droidos\.h"/"osdos.h"/g; s/<droidos\.h>/"osdos.h"/g' src/osd/droid-ios/osdwork.c 2>/dev/null || true
 
-          # Aumentar pila de pthread a 8 MB en osd-droid.c para evitar Stack Overflow en ARMv7
+          # Aumentar pila de pthread a 8 MB e instalar detector de fallos (mame_crash.txt) en osd-droid.c
           python3 -c '
           p = "src/osd/droid-ios/osd-droid.c"
           txt = open(p).read()
           old = "pthread_create(&main_tid, NULL,"
           new = "pthread_attr_t attr; pthread_attr_init(&attr); pthread_attr_setstacksize(&attr, 8*1024*1024); pthread_create(&main_tid, &attr,"
           if old in txt:
-              open(p, "w").write(txt.replace(old, new))
+              txt = txt.replace(old, new)
+          handler = """
+          #include <signal.h>
+          #include <unistd.h>
+          static void crash_handler(int sig) {
+              FILE *f = fopen("/sdcard/Download/mame_crash.txt", "a");
+              if (f) { fprintf(f, "CRASH SIGNAL: %d\\n", sig); fflush(f); fclose(f); }
+              _exit(1);
+          }
+          """
+          if "crash_handler" not in txt:
+              txt = handler + txt
+              txt = txt.replace("android_main(int argc, char **argv)\n{", "android_main(int argc, char **argv)\n{\n    signal(SIGSEGV, crash_handler); signal(SIGBUS, crash_handler); signal(SIGILL, crash_handler); signal(SIGABRT, crash_handler);")
+              txt = txt.replace("android_main(int argc, char **argv){", "android_main(int argc, char **argv){\n    signal(SIGSEGV, crash_handler); signal(SIGBUS, crash_handler); signal(SIGILL, crash_handler); signal(SIGABRT, crash_handler);")
+          open(p, "w").write(txt)
           '
 
           # Declarar myosd_reload para uimenu.c
@@ -59,7 +73,7 @@ jobs:
           sed -i 's/-ffast-math//g' makefile Makefile 2>/dev/null || true
           sed -i 's/-fvisibility=hidden//g' makefile Makefile 2>/dev/null || true
           
-          # Escribir src/mame/mame.mak recortado exclusivamente a tus 4 sistemas (mantiene estructura oficial TARGET=mame)
+          # Escribir src/mame/mame.mak recortado exclusivamente a tus 4 sistemas
           cat << 'EOF' > src/mame/mame.mak
           MAMESRC = $(SRC)/mame
           MAMEOBJ = $(OBJ)/mame
@@ -205,12 +219,12 @@ jobs:
           
           chmod +x prec-build/*
 
-      - name: 5. Compilar TARGET=mame (Solo tus 4 sistemas + ARMv7 NEON)
+      - name: 5. Compilar TARGET=mame (Solo tus 4 sistemas + ARMv7 NEON + -mno-unaligned-access)
         run: |
           TOOLCHAIN="/C/Android/toolchain-r17c-arm/bin"
           export PATH="$TOOLCHAIN:$PATH"
           
-          NEON_FLAGS="-march=armv7-a -mfpu=neon -mfloat-abi=softfp -fno-strict-aliasing -DNDEBUG"
+          NEON_FLAGS="-march=armv7-a -mfpu=neon -mfloat-abi=softfp -mno-unaligned-access -fno-strict-aliasing -DNDEBUG"
           
           make -j$(nproc) \
             TARGET=mame \
@@ -218,7 +232,7 @@ jobs:
             ARM=1 \
             PTR64=0 \
             FORCE_DRC_C_BACKEND=1 \
-            OPTIMIZE=2 \
+            OPTIMIZE=1 \
             SYMBOLS= \
             DEBUG= \
             AR="$TOOLCHAIN/arm-linux-androideabi-ar" \
@@ -249,4 +263,3 @@ jobs:
           tag_name: v1.0-armv7-neon
           name: libMAME4droid ARMv7 NEON (KI + ZN + Cruis'n + CalSpeed)
           files: release/armeabi-v7a/libMAME4droid.so
-
