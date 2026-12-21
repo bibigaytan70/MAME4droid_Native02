@@ -16,16 +16,7 @@ jobs:
       - name: Instalar dependencias del sistema
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential unzip wget python2.7 zlib1g-dev
-
-                steps:
-      - name: Checkout repositorio
-        uses: actions/checkout@v4
-
-      - name: Instalar dependencias del sistema
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential unzip wget python2.7 zlib1g-dev
+          sudo apt-get install -y build-essential unzip wget curl python2.7 zlib1g-dev
 
       - name: Descargar e instalar Android NDK r17c
         run: |
@@ -51,15 +42,6 @@ jobs:
             --install-dir "$HOME/android-toolchain"
           echo "TOOLCHAIN=$HOME/android-toolchain" >> $GITHUB_ENV
 
-      - name: Preparar Toolchain Standalone ARMv7 (API 21)
-        run: |
-          python2.7 "$NDK_PATH/build/tools/make_standalone_toolchain.py" \
-            --arch arm \
-            --api 21 \
-            --stl=gnustl \
-            --install-dir "$HOME/android-toolchain"
-          echo "TOOLCHAIN=$HOME/android-toolchain" >> $GITHUB_ENV
-
       - name: Filtrar ROMs seleccionadas en mame.lst y configurar Makefile
         run: |
           python3 << 'EOF'
@@ -72,20 +54,13 @@ jobs:
                   root_dir = r
                   break
 
-          # Lista exacta de ROMs (padres y clones) a mantener en mame.lst
           target_roms = {
               "___empty",
-              # Killer Instinct 1 y 2
               "kinst", "kinst13", "kinst14", "kinst2", "kinst210", "kinst211", "kinst213",
-              # Cruis'n USA y World
               "crusnusa", "crusnusa40", "crusnusa21", "crusnwld", "crusnwld24", "crusnwld23",
-              # California Speed y Mace: The Dark Age
               "calspeed", "mace", "macea",
-              # Mortal Kombat 4
               "mk4", "mk4a", "mk4b",
-              # Tekken 3 y Namco System 12
               "tekken3", "tekken3ua", "tekken3je1", "tekken3pa", "tektagt", "soulclbr",
-              # Placas Sony ZN1 / ZN2 (Street Fighter EX, Rival Schools, Bloody Roar, etc.)
               "sfex", "sfexp", "sfex2", "sfex2p", "rvschool", "bldyror2", "ts2", "starglad", "plsmaswd"
           }
 
@@ -128,7 +103,7 @@ jobs:
           export PATH="$TOOLCHAIN/bin:$PATH"
           MAKEFILE_DIR=$(dirname $(find . -maxdepth 3 -name "Makefile" | head -n 1))
           LOG_FILE="$GITHUB_WORKSPACE/build_full.log"
-          
+
           cd "$MAKEFILE_DIR"
 
           make -j$(nproc) \
@@ -157,7 +132,7 @@ jobs:
             echo "--- ULTIMAS 80 LINEAS DEL LOG DE COMPILACION ---" >> "$REPORT_FILE"
             tail -n 80 "$LOG_FILE" >> "$REPORT_FILE"
           else
-            echo "El proceso fallo antes de iniciar el comando make (revisar pasos de NDK o Python)." >> "$REPORT_FILE"
+            echo "El proceso fallo antes de iniciar el comando make." >> "$REPORT_FILE"
           fi
 
       - name: Subir reporte TXT de error (solo si falla)
