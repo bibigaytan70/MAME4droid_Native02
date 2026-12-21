@@ -17,13 +17,37 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential unzip wget curl python2.7 zlib1g-dev
+
+      - name: Descargar e instalar Android NDK r17c
+        run: |
+          NDK_DIR="/opt/hostedtoolcache/ndk/r17c/x64"
+          if [ ! -d "$NDK_DIR" ]; then
+            sudo mkdir -p /opt/hostedtoolcache/ndk/r17c
+            SUB="dl"
+            DOM="google.com"
+            FILE="android/repository/android-ndk-r17c-linux-x86_64.zip"
+            curl -fL "https://${SUB}.${DOM}/${FILE}" -o ndk.zip
+            unzip -q ndk.zip
+            sudo mv android-ndk-r17c "$NDK_DIR"
+            rm ndk.zip
+          fi
+          echo "NDK_PATH=$NDK_DIR" >> $GITHUB_ENV
+
+      - name: Preparar Toolchain Standalone ARMv7 (API 21)
+        run: |
+          python2.7 "$NDK_PATH/build/tools/make_standalone_toolchain.py" \
+            --arch arm \
+            --api 21 \
+            --stl=gnustl \
+            --install-dir "$HOME/android-toolchain"
+          echo "TOOLCHAIN=$HOME/android-toolchain" >> $GITHUB_ENV
+
       - name: Filtrar ROMs seleccionadas en mame.lst y configurar Makefile
         run: |
-          python3 << 'EOF'
+          python3 << 'EOF' 2>&1 | tee "$GITHUB_WORKSPACE/python_setup.log"
           import os
           import glob
 
-          # Buscar Makefile o makefile en todo el repositorio
           makefile_path = None
           for r, dirs, files in os.walk("."):
               if ".git" in r:
@@ -33,7 +57,7 @@ jobs:
                       candidate = os.path.join(r, fname)
                       with open(candidate, "r", encoding="utf-8", errors="ignore") as f:
                           txt = f.read()
-                      if "TARGET" in txt or "SUBTARGET" in txt or "OSD" in txt:
+                      if "TARGET" in txt or "SUBTARGET" in txt or "OSD" in txt or "MAME" in txt.upper():
                           makefile_path = candidate
                           break
               if makefile_path:
@@ -43,7 +67,7 @@ jobs:
               print("ERROR: No se encontro Makefile de MAME. Estructura del repo:")
               for r, dirs, files in os.walk("."):
                   if ".git" not in r:
-                      print(r, files[:10])
+                      print(r, files[:15])
               raise FileNotFoundError("No se encontro el Makefile principal de MAME")
 
           root_dir = os.path.dirname(makefile_path)
@@ -95,7 +119,6 @@ jobs:
 
           print("Configuracion lista.")
           EOF
-
       - name: Compilar libMAME4droid.so (armeabi-v7a)
         run: |
           set -o pipefail
@@ -111,19 +134,13 @@ jobs:
             ARCHOPTS="-march=armv7-a -mfloat-abi=softfp -mfpu=neon -O3 -fomit-frame-pointer" \
             LDFLAGS="-llog -lz -ldl -lm -shared -Wl,--no-undefined" 2>&1 | tee "$LOG_FILE"
 
-
-
-      - name: Preparar Toolchain Standalone ARMv7 (API 21)
+      - name: Generar reporte TXT si ocurre un error de cierre
+        if: failure()
         run: |
-          python2.7 "$NDK_PATH/build/tools/make_standalone_toolchain.py" \
-            --arch arm \
-            --api 21 \
-            --stl=gnustl \
-            --install-dir "$HOME/android-toolchain"
-          echo "TOOLCHAIN=$HOME/android-toolchain" >> $GITHUB_ENV
+          LOG_FILE="$GITHUB_WORKSPACE/build_full.log"
+          PY_LOG="$GITHUB_WORKSPACE/python_setup.log"
+          REPORT_FILE="$GITHUB_WORKSPACE/error_compilacion.txt"
 
-      androideabi-clang",
-      
           echo "==========================================" > "$REPORT_FILE"
           echo " REPORTE DE ERROR DE COMPILACION MAME4DROID" >> "$REPORT_FILE"
           echo "==========================================" >> "$REPORT_FILE"
@@ -131,13 +148,16 @@ jobs:
           echo "" >> "$REPORT_FILE"
 
           if [ -f "$LOG_FILE" ]; then
-            echo "--- LINEAS CON ERRORES DETECTADOS ---" >> "$REPORT_FILE"
+            echo "--- ERRORES DETECTADOS EN MAKE ---" >> "$REPORT_FILE"
             grep -iE "error:|undefined reference|killed|fatal error|failed" "$LOG_FILE" | tail -n 50 >> "$REPORT_FILE"
             echo "" >> "$REPORT_FILE"
-            echo "--- ULTIMAS 80 LINEAS DEL LOG DE COMPILACION ---" >> "$REPORT_FILE"
+            echo "--- ULTIMAS 80 LINEAS DE COMPILACION ---" >> "$REPORT_FILE"
             tail -n 80 "$LOG_FILE" >> "$REPORT_FILE"
+          elif [ -f "$PY_LOG" ]; then
+            echo "--- ERROR EN CONFIGURACION PREVIA (PYTHON/MAKEFILE) ---" >> "$REPORT_FILE"
+            cat "$PY_LOG" >> "$REPORT_FILE"
           else
-            echo "El proceso fallo antes de iniciar el comando make." >> "$REPORT_FILE"
+            echo "El proceso fallo en la descarga del NDK o dependencias iniciales." >> "$REPORT_FILE"
           fi
 
       - name: Subir reporte TXT de error (solo si falla)
