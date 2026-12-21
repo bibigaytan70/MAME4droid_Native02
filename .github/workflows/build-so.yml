@@ -16,7 +16,7 @@ jobs:
       - name: Instalar dependencias del sistema
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential unzip wget curl python2.7 zlib1g-dev
+          sudo apt-get install -y build-essential unzip wget curl python2.7 zlib1g-dev libtinfo5 libncurses5
 
       - name: Descargar e instalar Android NDK r17c
         run: |
@@ -42,7 +42,7 @@ jobs:
             --install-dir "$HOME/android-toolchain"
           echo "TOOLCHAIN=$HOME/android-toolchain" >> $GITHUB_ENV
 
-      - name: Filtrar ROMs seleccionadas y reparar rutas en makefile
+      - name: Filtrar solo tus drivers en mame.lst y mame.mak
         run: |
           python3 << 'EOF' 2>&1 | tee "$GITHUB_WORKSPACE/python_setup.log"
           import os
@@ -67,17 +67,16 @@ jobs:
           root_dir = os.path.dirname(makefile_path)
           print(f"Makefile encontrado en: {makefile_path}")
 
-          # Detectar el OSD real disponible en src/osd/
+          # Detectar OSD real (ej. droid-ios)
           osd_dir = os.path.join(root_dir, "src", "osd")
-          detected_osd = "android"
+          detected_osd = "droid-ios"
           if os.path.isdir(osd_dir):
               osd_candidates = [d for d in os.listdir(osd_dir) if os.path.isdir(os.path.join(osd_dir, d)) and d not in ("windows", "sdl", "osdmini")]
-              print(f"Carpetas en src/osd: {os.listdir(osd_dir)}")
               if osd_candidates:
                   detected_osd = osd_candidates[0]
           print(f"Usando OSD={detected_osd}")
 
-          # Filtrar mame.lst con las ROMs elegidas
+          # 1. Filtrar mame.lst solo con tus ROMs
           target_roms = {
               "___empty",
               "kinst", "kinst13", "kinst14", "kinst2", "kinst210", "kinst211", "kinst213",
@@ -88,23 +87,62 @@ jobs:
               "sfex", "sfexp", "sfex2", "sfex2p", "rvschool", "bldyror2", "ts2", "starglad", "plsmaswd"
           }
 
-          lst_files = glob.glob("**/mame.lst", recursive=True)
-          for lst_path in lst_files:
+          for lst_path in glob.glob("**/mame.lst", recursive=True):
               with open(lst_path, "r", encoding="utf-8", errors="ignore") as f:
                   lines = f.readlines()
-
               new_lines = []
               for line in lines:
                   clean = line.strip()
                   rom_name = clean.split()[0] if clean and not clean.startswith("//") and not clean.startswith("#") else ""
                   if rom_name in target_roms or clean.startswith("#"):
                       new_lines.append(line)
-
               with open(lst_path, "w", encoding="utf-8") as f:
                   f.writelines(new_lines)
-              print(f"Filtrado mame.lst completado en: {lst_path}")
+              print(f"Filtrado mame.lst en: {lst_path}")
 
-          # Limpiar rutas fijas de Windows (/C/Android/...) en el makefile
+          # 2. Filtrar mame.mak para compilar SOLO tus drivers y sus dependencias de placa
+          mak_files = glob.glob("**/mame.mak", recursive=True)
+          for mak_path in mak_files:
+              with open(mak_path, "r", encoding="utf-8", errors="ignore") as f:
+                  mak_txt = f.read()
+
+              # Extraer bloques de reglas de drivers y reemplaza DRVLIBS con solo tus placas
+              custom_drvlibs = """
+          DRVLIBS = \\
+          \t$(MAMEOBJ)/rare.a \\
+          \t$(MAMEOBJ)/midway.a \\
+          \t$(MAMEOBJ)/atari.a \\
+          \t$(MAMEOBJ)/namco.a \\
+          \t$(MAMEOBJ)/sony.a \\
+          \t$(MAMEOBJ)/shared.a \\
+          """
+              clean_drvlibs = "\n".join(line.lstrip() for line in custom_drvlibs.strip().splitlines()) + "\n\n"
+              mak_txt = re.sub(r'DRVLIBS\s*=\s*(?:[^\n]*\\\n)*[^\n]*', clean_drvlibs, mak_txt, count=1)
+
+              # Filtrar objetos dentro de rare.a, midway.a, atari.a, namco.a y sony.a
+              allowed_objs = {
+                  "kinst.o",
+                  "midvunit.o", "midzeus.o", "midway.o", "midwayic.o", "midwunit.o", "dcs.o", "williams.o",
+                  "seattle.o", "atarigen.o", "cage.o", "asic65.o", "voodoo.o",
+                  "namcos12.o", "namcos11.o", "namcos10.o", "namcoic.o", "namco.o", "psx.o",
+                  "zn.o", "znsec.o", "cat702.o", "at28c16.o"
+              }
+
+              filtered_lines = []
+              for line in mak_txt.splitlines(keepends=True):
+                  # Si la línea referencia un driver.o específico que no está en allowed_objs, comentarla
+                  m = re.search(r'\$\((?:DRIVERS|MACHINE|VIDEO|AUDIO)\)/([a-zA-Z0-9_]+\.o)', line)
+                  if m:
+                      obj_name = m.group(1)
+                      if obj_name not in allowed_objs and "$(DRIVERS)/" in line:
+                          continue
+                  filtered_lines.append(line)
+
+              with open(mak_path, "w", encoding="utf-8") as f:
+                  f.writelines(filtered_lines)
+              print(f"Filtrado mame.mak completado en: {mak_path}")
+
+          # 3. Limpiar rutas fijas de Windows en el makefile
           with open(makefile_path, "r", encoding="utf-8", errors="ignore") as f:
               mk_content = f.read()
 
@@ -122,8 +160,9 @@ jobs:
               env_f.write(f"MAME_MAKE_FILE={os.path.basename(makefile_path)}\n")
               env_f.write(f"MAME_OSD={detected_osd}\n")
 
-          print("Makefile reparado y listo.")
+          print("Configuracion exclusiva lista.")
           EOF
+
       - name: Compilar libMAME4droid.so (armeabi-v7a)
         run: |
           set -o pipefail
@@ -184,5 +223,6 @@ jobs:
           name: MAME4droid-3D-Custom-armv7
           path: output_so/*.so
           if-no-files-found: error
+
 
 
