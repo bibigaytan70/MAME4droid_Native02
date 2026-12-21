@@ -17,42 +17,37 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential unzip wget curl python2.7 zlib1g-dev
-
-      - name: Descargar e instalar Android NDK r17c
-        run: |
-          NDK_DIR="/opt/hostedtoolcache/ndk/r17c/x64"
-          if [ ! -d "$NDK_DIR" ]; then
-            sudo mkdir -p /opt/hostedtoolcache/ndk/r17c
-            SUB="dl"
-            DOM="google.com"
-            FILE="android/repository/android-ndk-r17c-linux-x86_64.zip"
-            curl -fL "https://${SUB}.${DOM}/${FILE}" -o ndk.zip
-            unzip -q ndk.zip
-            sudo mv android-ndk-r17c "$NDK_DIR"
-            rm ndk.zip
-          fi
-          echo "NDK_PATH=$NDK_DIR" >> $GITHUB_ENV
-
-      - name: Preparar Toolchain Standalone ARMv7 (API 21)
-        run: |
-          python2.7 "$NDK_PATH/build/tools/make_standalone_toolchain.py" \
-            --arch arm \
-            --api 21 \
-            --stl=gnustl \
-            --install-dir "$HOME/android-toolchain"
-          echo "TOOLCHAIN=$HOME/android-toolchain" >> $GITHUB_ENV
-
       - name: Filtrar ROMs seleccionadas en mame.lst y configurar Makefile
         run: |
           python3 << 'EOF'
           import os
           import glob
 
-          root_dir = "."
+          # Buscar Makefile o makefile en todo el repositorio
+          makefile_path = None
           for r, dirs, files in os.walk("."):
-              if "Makefile" in files and "src" in dirs:
-                  root_dir = r
+              if ".git" in r:
+                  continue
+              for fname in files:
+                  if fname in ("Makefile", "makefile"):
+                      candidate = os.path.join(r, fname)
+                      with open(candidate, "r", encoding="utf-8", errors="ignore") as f:
+                          txt = f.read()
+                      if "TARGET" in txt or "SUBTARGET" in txt or "OSD" in txt:
+                          makefile_path = candidate
+                          break
+              if makefile_path:
                   break
+
+          if not makefile_path:
+              print("ERROR: No se encontro Makefile de MAME. Estructura del repo:")
+              for r, dirs, files in os.walk("."):
+                  if ".git" not in r:
+                      print(r, files[:10])
+              raise FileNotFoundError("No se encontro el Makefile principal de MAME")
+
+          root_dir = os.path.dirname(makefile_path)
+          print(f"Makefile encontrado en: {makefile_path}")
 
           target_roms = {
               "___empty",
@@ -64,7 +59,7 @@ jobs:
               "sfex", "sfexp", "sfex2", "sfex2p", "rvschool", "bldyror2", "ts2", "starglad", "plsmaswd"
           }
 
-          lst_files = glob.glob(os.path.join(root_dir, "**/mame.lst"), recursive=True)
+          lst_files = glob.glob("**/mame.lst", recursive=True)
           for lst_path in lst_files:
               with open(lst_path, "r", encoding="utf-8", errors="ignore") as f:
                   lines = f.readlines()
@@ -80,7 +75,6 @@ jobs:
                   f.writelines(new_lines)
               print(f"Filtrado mame.lst completado en: {lst_path}")
 
-          makefile_path = os.path.join(root_dir, "Makefile")
           with open(makefile_path, "r", encoding="utf-8", errors="ignore") as f:
               mk_content = f.read()
 
@@ -95,30 +89,41 @@ jobs:
           with open(makefile_path, "w", encoding="utf-8") as f:
               f.write(header + mk_content)
 
-          print("Makefile configurado para NDK r17c ARMv7.")
+          with open(os.environ["GITHUB_ENV"], "a") as env_f:
+              env_f.write(f"MAME_MAKE_DIR={root_dir}\n")
+              env_f.write(f"MAME_MAKE_FILE={os.path.basename(makefile_path)}\n")
+
+          print("Configuracion lista.")
           EOF
+
       - name: Compilar libMAME4droid.so (armeabi-v7a)
         run: |
           set -o pipefail
           export PATH="$TOOLCHAIN/bin:$PATH"
-          MAKEFILE_DIR=$(dirname $(find . -maxdepth 3 -name "Makefile" | head -n 1))
           LOG_FILE="$GITHUB_WORKSPACE/build_full.log"
 
-          cd "$MAKEFILE_DIR"
+          cd "$MAME_MAKE_DIR"
 
-          make -j$(nproc) \
+          make -f "$MAME_MAKE_FILE" -j$(nproc) \
             TARGET=mame \
             OSD=droid \
             TARGETOS=android \
             ARCHOPTS="-march=armv7-a -mfloat-abi=softfp -mfpu=neon -O3 -fomit-frame-pointer" \
             LDFLAGS="-llog -lz -ldl -lm -shared -Wl,--no-undefined" 2>&1 | tee "$LOG_FILE"
 
-      - name: Generar reporte TXT si ocurre un error de cierre
-        if: failure()
-        run: |
-          LOG_FILE="$GITHUB_WORKSPACE/build_full.log"
-          REPORT_FILE="$GITHUB_WORKSPACE/error_compilacion.txt"
 
+
+      - name: Preparar Toolchain Standalone ARMv7 (API 21)
+        run: |
+          python2.7 "$NDK_PATH/build/tools/make_standalone_toolchain.py" \
+            --arch arm \
+            --api 21 \
+            --stl=gnustl \
+            --install-dir "$HOME/android-toolchain"
+          echo "TOOLCHAIN=$HOME/android-toolchain" >> $GITHUB_ENV
+
+      androideabi-clang",
+      
           echo "==========================================" > "$REPORT_FILE"
           echo " REPORTE DE ERROR DE COMPILACION MAME4DROID" >> "$REPORT_FILE"
           echo "==========================================" >> "$REPORT_FILE"
