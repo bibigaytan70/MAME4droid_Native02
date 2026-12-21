@@ -26,7 +26,7 @@ jobs:
           ndk-version: r17c
           add-to-path: false
 
-      - name: 4. Crear Toolchain ARMv7 (r17c), parchar myosd_reload, tiny.c y tiny.mak
+      - name: 4. Crear Toolchain ARMv7 (r17c), parchar headers y generar tiny.c / tiny.mak
         run: |
           NDK_PATH="${{ steps.setup-ndk.outputs.ndk-path }}"
           sudo mkdir -p /C/Android
@@ -37,7 +37,10 @@ jobs:
             --api 18 \
             --install-dir /C/Android/toolchain-r17c-arm
             
-          # Declarar myosd_reload para que uimenu.c compile con myosd.h / osd-droid.c de 2020
+          # Corregir #include "droidos.h" -> "osdos.h" en osdwork.c antiguo para que compile limpio sin conflictos
+          sed -i 's/"droidos\.h"/"osdos.h"/g; s/<droidos\.h>/"osdos.h"/g' src/osd/droid-ios/osdwork.c 2>/dev/null || true
+
+          # Declarar myosd_reload para uimenu.c
           grep -q "myosd_reload" src/osd/droid-ios/myosd.h || sed -i 's/#endif/extern int myosd_reload;\n#endif/' src/osd/droid-ios/myosd.h
           grep -q "myosd_reload" src/osd/droid-ios/osd-droid.c || echo "int myosd_reload = 0;" >> src/osd/droid-ios/osd-droid.c
 
@@ -45,7 +48,6 @@ jobs:
           sed -i 's/-mfpu=vfpv3-d16/-mfpu=neon/g' makefile Makefile 2>/dev/null || true
           sed -i 's/-ffast-math//g' makefile Makefile 2>/dev/null || true
           sed -i 's/-fvisibility=hidden//g' makefile Makefile 2>/dev/null || true
-          sed -i 's/-Wl,--fix-cortex-a8/-Wl,--fix-cortex-a8 -Wl,--allow-multiple-definition/g' makefile Makefile 2>/dev/null || true
           
           # Generar src/mame/tiny.mak con TODAS las CPUs, chips de sonido y dependencias exactas
           cat << 'EOF' > src/mame/tiny.mak
