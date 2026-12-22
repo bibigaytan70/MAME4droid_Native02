@@ -151,13 +151,12 @@ jobs:
 
           print("Configuracion exclusiva lista.")
           EOF
-            - name: Compilar libMAME4droid.so (armeabi-v7a)
-          run: |
+      - name: Compilar libMAME4droid.so (armeabi-v7a)
+        run: |
           set -o pipefail
           LOG_FILE="$GITHUB_WORKSPACE/build_full.log"
           cd "$MAME_MAKE_DIR"
 
-          # 1. Compilar herramientas auxiliares nativas (x86_64) sin banderas ARM
           make -f "$MAME_MAKE_FILE" -j$(nproc) \
             TARGET=mame \
             OSD=osdmini \
@@ -173,12 +172,10 @@ jobs:
             obj/osdmini/mame/build/makelist \
             obj/osdmini/mame/build/m68kmake 2>&1 | tee "$LOG_FILE"
 
-          # 2. Copiar los 5 binarios nativos listos a prec-build/
           mkdir -p prec-build
           cp -f obj/osdmini/mame/build/* prec-build/
           ls -la prec-build/
 
-          # 3. Compilar el núcleo MAME4droid para Android ARMv7
           export PATH="$TOOLCHAIN/bin:$PATH"
           make -f "$MAME_MAKE_FILE" -j$(nproc) \
             TARGET=mame \
