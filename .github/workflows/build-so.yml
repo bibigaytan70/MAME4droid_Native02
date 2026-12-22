@@ -67,7 +67,6 @@ jobs:
           root_dir = os.path.dirname(makefile_path)
           print(f"Makefile encontrado en: {makefile_path}")
 
-          # Detectar OSD real (ej. droid-ios)
           osd_dir = os.path.join(root_dir, "src", "osd")
           detected_osd = "droid-ios"
           if os.path.isdir(osd_dir):
@@ -76,7 +75,6 @@ jobs:
                   detected_osd = osd_candidates[0]
           print(f"Usando OSD={detected_osd}")
 
-          # 1. Filtrar mame.lst solo con tus ROMs
           target_roms = {
               "___empty",
               "kinst", "kinst13", "kinst14", "kinst2", "kinst210", "kinst211", "kinst213",
@@ -100,26 +98,22 @@ jobs:
                   f.writelines(new_lines)
               print(f"Filtrado mame.lst en: {lst_path}")
 
-          # 2. Filtrar mame.mak para compilar SOLO tus drivers y sus dependencias de placa
-          mak_files = glob.glob("**/mame.mak", recursive=True)
-          for mak_path in mak_files:
+          for mak_path in glob.glob("**/mame.mak", recursive=True):
               with open(mak_path, "r", encoding="utf-8", errors="ignore") as f:
                   mak_txt = f.read()
 
-              # Extraer bloques de reglas de drivers y reemplaza DRVLIBS con solo tus placas
-              custom_drvlibs = """
-          DRVLIBS = \\
-          \t$(MAMEOBJ)/rare.a \\
-          \t$(MAMEOBJ)/midway.a \\
-          \t$(MAMEOBJ)/atari.a \\
-          \t$(MAMEOBJ)/namco.a \\
-          \t$(MAMEOBJ)/sony.a \\
-          \t$(MAMEOBJ)/shared.a \\
-          """
-              clean_drvlibs = "\n".join(line.lstrip() for line in custom_drvlibs.strip().splitlines()) + "\n\n"
-              mak_txt = re.sub(r'DRVLIBS\s*=\s*(?:[^\n]*\\\n)*[^\n]*', clean_drvlibs, mak_txt, count=1)
+              custom_drvlibs = "\n".join([
+                  "DRVLIBS = \\",
+                  "\t$(MAMEOBJ)/rare.a \\",
+                  "\t$(MAMEOBJ)/midway.a \\",
+                  "\t$(MAMEOBJ)/atari.a \\",
+                  "\t$(MAMEOBJ)/namco.a \\",
+                  "\t$(MAMEOBJ)/sony.a \\",
+                  "\t$(MAMEOBJ)/shared.a",
+                  ""
+              ])
+              mak_txt = re.sub(r'DRVLIBS\s*=\s*(?:[^\n]*\\\n)*[^\n]*', custom_drvlibs, mak_txt, count=1)
 
-              # Filtrar objetos dentro de rare.a, midway.a, atari.a, namco.a y sony.a
               allowed_objs = {
                   "kinst.o",
                   "midvunit.o", "midzeus.o", "midway.o", "midwayic.o", "midwunit.o", "dcs.o", "williams.o",
@@ -130,7 +124,6 @@ jobs:
 
               filtered_lines = []
               for line in mak_txt.splitlines(keepends=True):
-                  # Si la línea referencia un driver.o específico que no está en allowed_objs, comentarla
                   m = re.search(r'\$\((?:DRIVERS|MACHINE|VIDEO|AUDIO)\)/([a-zA-Z0-9_]+\.o)', line)
                   if m:
                       obj_name = m.group(1)
@@ -142,7 +135,6 @@ jobs:
                   f.writelines(filtered_lines)
               print(f"Filtrado mame.mak completado en: {mak_path}")
 
-          # 3. Limpiar rutas fijas de Windows en el makefile
           with open(makefile_path, "r", encoding="utf-8", errors="ignore") as f:
               mk_content = f.read()
 
@@ -162,91 +154,6 @@ jobs:
 
           print("Configuracion exclusiva lista.")
           EOF
-
-            - name: Compilar libMAME4droid.so (armeabi-v7a)
-             run: |
-          set -o pipefail
-          LOG_FILE="$GITHUB_WORKSPACE/build_full.log"
-          cd "$MAME_MAKE_DIR"
-
-          # 1. Compilar herramientas nativas de Linux y colocarlas en prec-build/
-          mkdir -p prec-build
-          make -f "$MAME_MAKE_FILE" \
-            TARGET=mame \
-            OSD="$MAME_OSD" \
-            CC=gcc CXX=g++ LD=g++ \
-            BUILD_EXE="" \
-            obj/droid-ios/mame/build/file2str \
-            obj/droid-ios/mame/build/png2bdc \
-            obj/droid-ios/mame/build/verinfo \
-            obj/droid-ios/mame/build/makelist 2>&1 | tee "$LOG_FILE" || true
-
-          cp -f obj/droid-ios/mame/build/* prec-build/ 2>/dev/null || true
-
-          # Si alguna herramienta quedó pendiente, compilar sus .c directamente con gcc
-          for tool in file2str png2bdc verinfo makelist; do
-            if [ ! -f "prec-build/$tool" ] && [ -f "src/build/${tool}.c" ]; then
-              gcc -O2 -Isrc/osd -Isrc/lib/util "src/build/${tool}.c" -o "prec-build/$tool" -lz || true
-            fi
-          done
-          ls -la prec-build/
-
-          # 2. Compilar núcleo MAME4droid para Android ARMv7
-          export PATH="$TOOLCHAIN/bin:$PATH"
-          make -f "$MAME_MAKE_FILE" -j$(nproc) \
-            TARGET=mame \
-            OSD="$MAME_OSD" \
-            TARGETOS=android \
-            ARCHOPTS="-march=armv7-a -mfloat-abi=softfp -mfpu=neon -O3 -fomit-frame-pointer" \
-            LDFLAGS="-llog -lz -ldl -lm -shared -Wl,--no-undefined" 2>&1 | tee -a "$LOG_FILE"
-
-      - name: Generar reporte TXT si ocurre un error de cierre
-        if: failure()
-        run: |
-          LOG_FILE="$GITHUB_WORKSPACE/build_full.log"
-          PY_LOG="$GITHUB_WORKSPACE/python_setup.log"
-          REPORT_FILE="$GITHUB_WORKSPACE/error_compilacion.txt"
-
-          echo "==========================================" > "$REPORT_FILE"
-          echo " REPORTE DE ERROR DE COMPILACION MAME4DROID" >> "$REPORT_FILE"
-          echo "==========================================" >> "$REPORT_FILE"
-          echo "Fecha: $(date)" >> "$REPORT_FILE"
-          echo "" >> "$REPORT_FILE"
-
-          if [ -f "$LOG_FILE" ]; then
-            echo "--- ERRORES DETECTADOS EN MAKE ---" >> "$REPORT_FILE"
-            grep -iE "error:|undefined reference|killed|fatal error|failed" "$LOG_FILE" | tail -n 50 >> "$REPORT_FILE"
-            echo "" >> "$REPORT_FILE"
-            echo "--- ULTIMAS 80 LINEAS DE COMPILACION ---" >> "$REPORT_FILE"
-            tail -n 80 "$LOG_FILE" >> "$REPORT_FILE"
-          elif [ -f "$PY_LOG" ]; then
-            echo "--- ERROR EN CONFIGURACION PREVIA ---" >> "$REPORT_FILE"
-            cat "$PY_LOG" >> "$REPORT_FILE"
-          fi
-
-      - name: Subir reporte TXT de error (solo si falla)
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Reporte-Error-Compilacion
-          path: error_compilacion.txt
-
-      - name: Recopilar y verificar .so (si tuvo éxito)
-        if: success()
-        run: |
-          mkdir -p output_so
-          find . -name "*.so" -exec cp {} output_so/ \;
-          ls -lh output_so/
-
-      - name: Subir libMAME4droid.so como Artifact
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: MAME4droid-3D-Custom-armv7
-          path: output_so/*.so
-          if-no-files-found: error       
-
-
       - name: Compilar libMAME4droid.so (armeabi-v7a)
         run: |
           set -o pipefail
@@ -314,4 +221,3 @@ jobs:
           name: MAME4droid-3D-Custom-armv7
           path: output_so/*.so
           if-no-files-found: error
-
