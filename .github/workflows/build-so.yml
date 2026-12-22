@@ -244,7 +244,74 @@ jobs:
         with:
           name: MAME4droid-3D-Custom-armv7
           path: output_so/*.so
+          if-no-files-found: error       
+
+
+      - name: Compilar libMAME4droid.so (armeabi-v7a)
+        run: |
+          set -o pipefail
+          LOG_FILE="$GITHUB_WORKSPACE/build_full.log"
+          cd "$MAME_MAKE_DIR"
+
+          mkdir -p prec-build
+          for tool in file2str png2bdc verinfo makelist; do
+            if [ -f "src/build/${tool}.c" ]; then
+              gcc -O2 -Isrc/osd -Isrc/lib/util "src/build/${tool}.c" -o "prec-build/$tool" -lz || true
+            fi
+          done
+          ls -la prec-build/
+
+          export PATH="$TOOLCHAIN/bin:$PATH"
+          make -f "$MAME_MAKE_FILE" -j$(nproc) \
+            TARGET=mame \
+            OSD="$MAME_OSD" \
+            TARGETOS=android \
+            ARCHOPTS="-march=armv7-a -mfloat-abi=softfp -mfpu=neon -O3 -fomit-frame-pointer" \
+            LDFLAGS="-llog -lz -ldl -lm -shared -Wl,--no-undefined" 2>&1 | tee "$LOG_FILE"
+
+      - name: Generar reporte TXT si ocurre un error de cierre
+        if: failure()
+        run: |
+          LOG_FILE="$GITHUB_WORKSPACE/build_full.log"
+          PY_LOG="$GITHUB_WORKSPACE/python_setup.log"
+          REPORT_FILE="$GITHUB_WORKSPACE/error_compilacion.txt"
+
+          echo "==========================================" > "$REPORT_FILE"
+          echo " REPORTE DE ERROR DE COMPILACION MAME4DROID" >> "$REPORT_FILE"
+          echo "==========================================" >> "$REPORT_FILE"
+          echo "Fecha: $(date)" >> "$REPORT_FILE"
+          echo "" >> "$REPORT_FILE"
+
+          if [ -f "$LOG_FILE" ]; then
+            echo "--- ERRORES DETECTADOS EN MAKE ---" >> "$REPORT_FILE"
+            grep -iE "error:|undefined reference|killed|fatal error|failed" "$LOG_FILE" | tail -n 50 >> "$REPORT_FILE"
+            echo "" >> "$REPORT_FILE"
+            echo "--- ULTIMAS 80 LINEAS DE COMPILACION ---" >> "$REPORT_FILE"
+            tail -n 80 "$LOG_FILE" >> "$REPORT_FILE"
+          elif [ -f "$PY_LOG" ]; then
+            echo "--- ERROR EN CONFIGURACION PREVIA ---" >> "$REPORT_FILE"
+            cat "$PY_LOG" >> "$REPORT_FILE"
+          fi
+
+      - name: Subir reporte TXT de error (solo si falla)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Reporte-Error-Compilacion
+          path: error_compilacion.txt
+
+      - name: Recopilar y verificar .so (si tuvo éxito)
+        if: success()
+        run: |
+          mkdir -p output_so
+          find . -name "*.so" -exec cp {} output_so/ \;
+          ls -lh output_so/
+
+      - name: Subir libMAME4droid.so como Artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MAME4droid-3D-Custom-armv7
+          path: output_so/*.so
           if-no-files-found: error
-
-
 
