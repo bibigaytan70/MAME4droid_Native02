@@ -135,7 +135,6 @@ jobs:
                   f.writelines(filtered_lines)
               print(f"Filtrado mame.mak completado en: {mak_path}")
 
-          # Limpiar rutas fijas de Windows y cualquier extensión .exe en makefile y src/osd/
           for mak_file in [makefile_path] + glob.glob("src/osd/**/*.mak", recursive=True):
               with open(mak_file, "r", encoding="utf-8", errors="ignore") as f:
                   txt = f.read()
@@ -152,8 +151,8 @@ jobs:
 
           print("Configuracion exclusiva lista.")
           EOF
-            - name: Compilar libMAME4droid.so (armeabi-v7a)
-          run: |
+      - name: Compilar libMAME4droid.so (armeabi-v7a)
+        run: |
           set -o pipefail
           LOG_FILE="$GITHUB_WORKSPACE/build_full.log"
           cd "$MAME_MAKE_DIR"
