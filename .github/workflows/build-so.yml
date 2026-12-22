@@ -151,11 +151,14 @@ jobs:
 
           print("Configuracion exclusiva lista.")
           EOF
-      - name: Compilar libMAME4droid.so (armeabi-v7a)
-        run: |
+            - name: Compilar libMAME4droid.so (armeabi-v7a)
+          run: |
           set -o pipefail
           LOG_FILE="$GITHUB_WORKSPACE/build_full.log"
           cd "$MAME_MAKE_DIR"
+
+          mkdir -p obj/osdmini/mame/build obj/osdmini/mame/osd/osdmini obj/osdmini/mame/lib/util obj/osdmini/mame/lib/zlib
+          make -f "$MAME_MAKE_FILE" TARGET=mame OSD=osdmini CROSS_BUILD=0 maketree || true
 
           make -f "$MAME_MAKE_FILE" -j$(nproc) \
             TARGET=mame \
@@ -186,6 +189,7 @@ jobs:
             AR=arm-linux-androideabi-ar \
             ARCHOPTS="-march=armv7-a -mfloat-abi=softfp -mfpu=neon -O3 -fomit-frame-pointer" \
             LDFLAGS="-llog -lz -ldl -lm -shared -Wl,--no-undefined" 2>&1 | tee -a "$LOG_FILE"
+
 
       - name: Generar reporte TXT si ocurre un error de cierre
         if: failure()
