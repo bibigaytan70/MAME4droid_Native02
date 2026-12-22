@@ -42,7 +42,7 @@ jobs:
             --install-dir "$HOME/android-toolchain"
           echo "TOOLCHAIN=$HOME/android-toolchain" >> $GITHUB_ENV
 
-      - name: Filtrar solo tus drivers en mame.lst y mame.mak
+      - name: Filtrar solo tus drivers y limpiar rutas en makefile
         run: |
           python3 << 'EOF' 2>&1 | tee "$GITHUB_WORKSPACE/python_setup.log"
           import os
@@ -135,17 +135,15 @@ jobs:
                   f.writelines(filtered_lines)
               print(f"Filtrado mame.mak completado en: {mak_path}")
 
-          with open(makefile_path, "r", encoding="utf-8", errors="ignore") as f:
-              mk_content = f.read()
-
-          mk_content = re.sub(r'/C/Android/[^/\s]+/bin/', '', mk_content)
-          mk_content = re.sub(r'C:/Android/[^/\s]+/bin/', '', mk_content)
-          mk_content = mk_content.replace("arm-linux-androideabi-ar.exe", "arm-linux-androideabi-ar")
-          mk_content = mk_content.replace("arm-linux-androideabi-clang.exe", "arm-linux-androideabi-clang")
-          mk_content = mk_content.replace("arm-linux-androideabi-clang++.exe", "arm-linux-androideabi-clang++")
-
-          with open(makefile_path, "w", encoding="utf-8") as f:
-              f.write(mk_content)
+          # Limpiar rutas fijas de Windows y cualquier extensión .exe en makefile y src/osd/
+          for mak_file in [makefile_path] + glob.glob("src/osd/**/*.mak", recursive=True):
+              with open(mak_file, "r", encoding="utf-8", errors="ignore") as f:
+                  txt = f.read()
+              txt = re.sub(r'/C/Android/[^/\s]+/bin/', '', txt)
+              txt = re.sub(r'C:/Android/[^/\s]+/bin/', '', txt)
+              txt = txt.replace(".exe", "")
+              with open(mak_file, "w", encoding="utf-8") as f:
+                  f.write(txt)
 
           with open(os.environ["GITHUB_ENV"], "a") as env_f:
               env_f.write(f"MAME_MAKE_DIR={root_dir}\n")
@@ -161,11 +159,14 @@ jobs:
           cd "$MAME_MAKE_DIR"
 
           mkdir -p prec-build
-          for tool in file2str png2bdc verinfo makelist; do
+          for tool in file2str verinfo makelist; do
             if [ -f "src/build/${tool}.c" ]; then
-              gcc -O2 -Isrc/osd -Isrc/lib/util "src/build/${tool}.c" -o "prec-build/$tool" -lz || true
+              gcc -O2 -DINLINE="static inline" -Isrc/osd -Isrc/lib/util "src/build/${tool}.c" -o "prec-build/$tool" -lz || true
             fi
           done
+          if [ -f "src/build/png2bdc.c" ]; then
+            gcc -O2 -DINLINE="static inline" -Isrc/osd -Isrc/lib/util src/build/png2bdc.c src/lib/util/png.c src/lib/util/astring.c src/lib/util/corefile.c src/lib/util/corestr.c src/lib/util/unicode.c -o prec-build/png2bdc -lz -lm || true
+          fi
           ls -la prec-build/
 
           export PATH="$TOOLCHAIN/bin:$PATH"
@@ -173,6 +174,9 @@ jobs:
             TARGET=mame \
             OSD="$MAME_OSD" \
             TARGETOS=android \
+            EXE="" \
+            BUILD_EXE="" \
+            AR=arm-linux-androideabi-ar \
             ARCHOPTS="-march=armv7-a -mfloat-abi=softfp -mfpu=neon -O3 -fomit-frame-pointer" \
             LDFLAGS="-llog -lz -ldl -lm -shared -Wl,--no-undefined" 2>&1 | tee "$LOG_FILE"
 
