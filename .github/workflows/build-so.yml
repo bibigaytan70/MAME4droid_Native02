@@ -163,20 +163,42 @@ jobs:
           print("Configuracion exclusiva lista.")
           EOF
 
-      - name: Compilar libMAME4droid.so (armeabi-v7a)
-        run: |
+            - name: Compilar libMAME4droid.so (armeabi-v7a)
+             run: |
           set -o pipefail
-          export PATH="$TOOLCHAIN/bin:$PATH"
           LOG_FILE="$GITHUB_WORKSPACE/build_full.log"
-
           cd "$MAME_MAKE_DIR"
 
+          # 1. Compilar herramientas nativas de Linux y colocarlas en prec-build/
+          mkdir -p prec-build
+          make -f "$MAME_MAKE_FILE" \
+            TARGET=mame \
+            OSD="$MAME_OSD" \
+            CC=gcc CXX=g++ LD=g++ \
+            BUILD_EXE="" \
+            obj/droid-ios/mame/build/file2str \
+            obj/droid-ios/mame/build/png2bdc \
+            obj/droid-ios/mame/build/verinfo \
+            obj/droid-ios/mame/build/makelist 2>&1 | tee "$LOG_FILE" || true
+
+          cp -f obj/droid-ios/mame/build/* prec-build/ 2>/dev/null || true
+
+          # Si alguna herramienta quedó pendiente, compilar sus .c directamente con gcc
+          for tool in file2str png2bdc verinfo makelist; do
+            if [ ! -f "prec-build/$tool" ] && [ -f "src/build/${tool}.c" ]; then
+              gcc -O2 -Isrc/osd -Isrc/lib/util "src/build/${tool}.c" -o "prec-build/$tool" -lz || true
+            fi
+          done
+          ls -la prec-build/
+
+          # 2. Compilar núcleo MAME4droid para Android ARMv7
+          export PATH="$TOOLCHAIN/bin:$PATH"
           make -f "$MAME_MAKE_FILE" -j$(nproc) \
             TARGET=mame \
             OSD="$MAME_OSD" \
             TARGETOS=android \
             ARCHOPTS="-march=armv7-a -mfloat-abi=softfp -mfpu=neon -O3 -fomit-frame-pointer" \
-            LDFLAGS="-llog -lz -ldl -lm -shared -Wl,--no-undefined" 2>&1 | tee "$LOG_FILE"
+            LDFLAGS="-llog -lz -ldl -lm -shared -Wl,--no-undefined" 2>&1 | tee -a "$LOG_FILE"
 
       - name: Generar reporte TXT si ocurre un error de cierre
         if: failure()
