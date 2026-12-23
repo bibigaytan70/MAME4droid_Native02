@@ -172,13 +172,16 @@ jobs:
             obj/osdmini/mame/libocore.a 2>&1 | tee "$LOG_FILE"
 
             # 2. Compilar y enlazar los 5 binarios auxiliares directamente en prec-build/
-          GXX_FLAGS="-O2 -std=gnu++98 -x c++ -DINLINE=inline -DLSB_FIRST -DNDEBUG -Isrc/osd -Isrc/osd/osdmini -Isrc/lib/util -Isrc/emu -Isrc/lib/zlib"
-          g++ $GXX_FLAGS src/build/file2str.c obj/osdmini/mame/libutil.a obj/osdmini/mame/libocore.a -o prec-build/file2str -lz -lm
-          g++ $GXX_FLAGS src/build/png2bdc.c obj/osdmini/mame/libutil.a obj/osdmini/mame/libocore.a -o prec-build/png2bdc -lz -lm
-          g++ $GXX_FLAGS src/build/verinfo.c obj/osdmini/mame/libutil.a obj/osdmini/mame/libocore.a -o prec-build/verinfo -lz -lm
-          g++ $GXX_FLAGS src/emu/cpu/m68000/m68kmake.c -o prec-build/m68kmake -lm
-          g++ $GXX_FLAGS src/emu/cpu/tms57002/tmsmake.c -o prec-build/tmsmake -lm
-          ls -la prec-build/
+                    GXX_FLAGS="-O2 -std=gnu++98 -x c++ -DINLINE=inline -DLSB_FIRST -DNDEBUG -Isrc/osd -Isrc/osd/osdmini -Isrc/lib/util -Isrc/emu -Isrc/lib/zlib"
+          {
+            g++ $GXX_FLAGS src/build/file2str.c obj/osdmini/mame/libutil.a obj/osdmini/mame/libocore.a -o prec-build/file2str -lz -lm
+            g++ $GXX_FLAGS src/build/png2bdc.c obj/osdmini/mame/libutil.a obj/osdmini/mame/libocore.a -o prec-build/png2bdc -lz -lm
+            g++ $GXX_FLAGS src/build/verinfo.c obj/osdmini/mame/libutil.a obj/osdmini/mame/libocore.a -o prec-build/verinfo -lz -lm
+            g++ $GXX_FLAGS src/emu/cpu/m68000/m68kmake.c -o prec-build/m68kmake -lm
+            g++ $GXX_FLAGS src/emu/cpu/tms57002/tmsmake.c -o prec-build/tmsmake -lm
+            ls -la prec-build/
+          } 2>&1 | tee -a "$LOG_FILE"
+
 
           # 3. Compilar el núcleo MAME4droid para Android ARMv7
           export PATH="$TOOLCHAIN/bin:$PATH"
