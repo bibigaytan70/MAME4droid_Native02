@@ -171,8 +171,8 @@ jobs:
             obj/osdmini/mame/libutil.a \
             obj/osdmini/mame/libocore.a 2>&1 | tee "$LOG_FILE"
 
-          # 2. Compilar y enlazar los 5 binarios auxiliares directamente en prec-build/
-          GXX_FLAGS="-O2 -std=gnu++98 -x c++ -DINLINE='static inline' -DLSB_FIRST -DNDEBUG -Isrc/osd -Isrc/osd/osdmini -Isrc/lib/util -Isrc/emu -Isrc/lib/zlib"
+            # 2. Compilar y enlazar los 5 binarios auxiliares directamente en prec-build/
+          GXX_FLAGS="-O2 -std=gnu++98 -x c++ -DINLINE=inline -DLSB_FIRST -DNDEBUG -Isrc/osd -Isrc/osd/osdmini -Isrc/lib/util -Isrc/emu -Isrc/lib/zlib"
           g++ $GXX_FLAGS src/build/file2str.c obj/osdmini/mame/libutil.a obj/osdmini/mame/libocore.a -o prec-build/file2str -lz -lm
           g++ $GXX_FLAGS src/build/png2bdc.c obj/osdmini/mame/libutil.a obj/osdmini/mame/libocore.a -o prec-build/png2bdc -lz -lm
           g++ $GXX_FLAGS src/build/verinfo.c obj/osdmini/mame/libutil.a obj/osdmini/mame/libocore.a -o prec-build/verinfo -lz -lm
