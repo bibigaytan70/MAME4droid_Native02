@@ -172,8 +172,8 @@ jobs:
             obj/osdmini/mame/build/file2str \
             obj/osdmini/mame/build/png2bdc \
             obj/osdmini/mame/build/verinfo \
-            obj/osdmini/mame/build/makelist \
-            obj/osdmini/mame/build/m68kmake 2>&1 | tee "$LOG_FILE"
+            obj/osdmini/mame/build/m68kmake \
+            obj/osdmini/mame/build/tmsmake 2>&1 | tee "$LOG_FILE"
 
           mkdir -p prec-build
           cp -f obj/osdmini/mame/build/* prec-build/
