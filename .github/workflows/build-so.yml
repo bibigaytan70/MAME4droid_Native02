@@ -211,9 +211,15 @@ jobs:
             TARGETOS=android \
             EXE="" \
             BUILD_EXE="" \
+            FILE2STR="prec-build/file2str" \
+            PNG2BDC="prec-build/png2bdc" \
+            VERINFO="prec-build/verinfo" \
+            M68KMAKE="prec-build/m68kmake" \
+            TMSMAKE="prec-build/tmsmake" \
             AR=arm-linux-androideabi-ar \
             ARCHOPTS="-march=armv7-a -mfloat-abi=softfp -mfpu=neon -O3 -fomit-frame-pointer" \
             LDFLAGS="-llog -lz -ldl -lm -shared -Wl,--no-undefined" 2>&1 | tee -a "$LOG_FILE"
+
 
       - name: Generar reporte TXT si ocurre un error de cierre
         if: failure()
