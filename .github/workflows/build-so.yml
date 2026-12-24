@@ -144,27 +144,35 @@ jobs:
               with open(mak_file, "w", encoding="utf-8") as f:
                   f.write(txt)
 
-          with open(os.environ["GITHUB_ENV"], "a") as env_f:
-              env_f.write(f"MAME_MAKE_DIR={root_dir}\n")
-              env_f.write(f"MAME_MAKE_FILE={os.path.basename(makefile_path)}\n")
-              env_f.write(f"MAME_OSD={detected_osd}\n")
-          # Parchear myosd_reload si falta en myosd.h / myosd.c
+          # Parchear myosd_reload dentro del bloque extern "C" junto a myosd_res
           myosd_h = os.path.join(root_dir, "src", "osd", detected_osd, "myosd.h")
           myosd_c = os.path.join(root_dir, "src", "osd", detected_osd, "myosd.c")
           if os.path.isfile(myosd_h):
               with open(myosd_h, "r", encoding="utf-8", errors="ignore") as f:
                   h_txt = f.read()
               if "myosd_reload" not in h_txt:
-                  with open(myosd_h, "a", encoding="utf-8") as f:
-                      f.write("\nextern int myosd_reload;\n")
-                  print("Parcheado extern int myosd_reload en myosd.h")
+                  h_txt = h_txt.replace("extern int  myosd_res;", "extern int  myosd_res;\nextern int  myosd_reload;")
+                  if "myosd_reload" not in h_txt:
+                      h_txt = h_txt.replace("extern int myosd_res;", "extern int myosd_res;\nextern int myosd_reload;")
+                  with open(myosd_h, "w", encoding="utf-8") as f:
+                      f.write(h_txt)
+                  print("Parcheado myosd_reload dentro de extern C en myosd.h")
           if os.path.isfile(myosd_c):
               with open(myosd_c, "r", encoding="utf-8", errors="ignore") as f:
                   c_txt = f.read()
               if "myosd_reload" not in c_txt:
-                  with open(myosd_c, "a", encoding="utf-8") as f:
-                      f.write("\nint myosd_reload = 0;\n")
+                  c_txt = c_txt.replace("int myosd_res", "int myosd_reload = 0;\nint myosd_res")
+                  if "myosd_reload" not in c_txt:
+                      c_txt += "\nint myosd_reload = 0;\n"
+                  with open(myosd_c, "w", encoding="utf-8") as f:
+                      f.write(c_txt)
                   print("Parcheado int myosd_reload = 0 en myosd.c")
+
+          with open(os.environ["GITHUB_ENV"], "a") as env_f:
+              env_f.write(f"MAME_MAKE_DIR={root_dir}\n")
+              env_f.write(f"MAME_MAKE_FILE={os.path.basename(makefile_path)}\n")
+              env_f.write(f"MAME_OSD={detected_osd}\n")
+
           print("Configuracion exclusiva lista.")
           EOF
       - name: Compilar libMAME4droid.so (armeabi-v7a)
@@ -175,7 +183,6 @@ jobs:
 
           mkdir -p obj/osdmini/mame/build obj/osdmini/mame/osd/osdmini obj/osdmini/mame/lib/util obj/osdmini/mame/lib/zlib prec-build
 
-          # 1. Compilar librerías base nativas (libutil.a y libocore.a)
           make -f "$MAME_MAKE_FILE" -j$(nproc) \
             TARGET=mame \
             OSD=osdmini \
@@ -187,8 +194,7 @@ jobs:
             obj/osdmini/mame/libutil.a \
             obj/osdmini/mame/libocore.a 2>&1 | tee "$LOG_FILE"
 
-            # 2. Compilar y enlazar los 5 binarios auxiliares directamente en prec-build/
-                              GXX_FLAGS="-O2 -std=gnu++98 -DINLINE=inline -DLSB_FIRST -DNDEBUG -Isrc/osd -Isrc/osd/osdmini -Isrc/lib/util -Isrc/emu -Isrc/lib/zlib"
+          GXX_FLAGS="-O2 -std=gnu++98 -DINLINE=inline -DLSB_FIRST -DNDEBUG -Isrc/osd -Isrc/osd/osdmini -Isrc/lib/util -Isrc/emu -Isrc/lib/zlib"
           {
             g++ $GXX_FLAGS -x c++ src/build/file2str.c -x none obj/osdmini/mame/libutil.a obj/osdmini/mame/libocore.a -o prec-build/file2str -lz -lm
             g++ $GXX_FLAGS -x c++ src/build/png2bdc.c -x none obj/osdmini/mame/libutil.a obj/osdmini/mame/libocore.a -o prec-build/png2bdc -lz -lm
@@ -198,8 +204,6 @@ jobs:
             ls -la prec-build/
           } 2>&1 | tee -a "$LOG_FILE"
 
-
-          # 3. Compilar el núcleo MAME4droid para Android ARMv7
           export PATH="$TOOLCHAIN/bin:$PATH"
           make -f "$MAME_MAKE_FILE" -j$(nproc) \
             TARGET=mame \
@@ -256,5 +260,3 @@ jobs:
           name: MAME4droid-3D-Custom-armv7
           path: output_so/*.so
           if-no-files-found: error
-
-
