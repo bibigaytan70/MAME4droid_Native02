@@ -168,14 +168,18 @@ jobs:
                       f.write(c_txt)
                   print("Parcheado int myosd_reload = 0 en myosd.c")
 
-          # Asegurar que la regla de layouts (.lh) use prec-build/file2str con ruta absoluta
-          with open(makefile_path, "r", encoding="utf-8", errors="ignore") as f:
-              mk_fix = f.read()
-          mk_fix = re.sub(r'^(\s*)@?\$\(FILE2STR\)', r'\1$(CURDIR)/prec-build/file2str', mk_fix, flags=re.MULTILINE)
-          mk_fix = re.sub(r'^(\s*)@?\$\(LAYOUT\)', r'\1$(CURDIR)/prec-build/file2str', mk_fix, flags=re.MULTILINE)
-          mk_fix = re.sub(r'(\$\(MAMEOBJ\)/layout/%.lh\s*:[^\n]*\n\s*(?:@?echo[^\n]*\n\s*)?)(@?\$<)', r'\1$(CURDIR)/prec-build/file2str \2', mk_fix)
-          with open(makefile_path, "w", encoding="utf-8") as f:
-              f.write(mk_fix)
+          # Reparar cualquier regla de layouts (.lh) en makefile y mame.mak
+          for target_mk in [makefile_path] + glob.glob("**/mame.mak", recursive=True):
+              with open(target_mk, "r", encoding="utf-8", errors="ignore") as f:
+                  mk_fix = f.read()
+              mk_fix = re.sub(
+                  r'^([^\n#]*layout/%\.lh\s*:[^\n]*\n)(?:[ \t]+[^\n]*\n)+',
+                  r'\1\t@echo Converting $<...\n\t$(CURDIR)/prec-build/file2str $< $@ layout_$(basename $(notdir $<))\n',
+                  mk_fix,
+                  flags=re.MULTILINE
+              )
+              with open(target_mk, "w", encoding="utf-8") as f:
+                  f.write(mk_fix)
 
           with open(os.environ["GITHUB_ENV"], "a") as env_f:
               env_f.write(f"MAME_MAKE_DIR={root_dir}\n")
@@ -184,7 +188,6 @@ jobs:
 
           print("Configuracion exclusiva lista.")
           EOF
-          
       - name: Compilar libMAME4droid.so (armeabi-v7a)
         run: |
           set -o pipefail
@@ -276,5 +279,3 @@ jobs:
           name: MAME4droid-3D-Custom-armv7
           path: output_so/*.so
           if-no-files-found: error
-
-
