@@ -168,6 +168,15 @@ jobs:
                       f.write(c_txt)
                   print("Parcheado int myosd_reload = 0 en myosd.c")
 
+          # Asegurar que la regla de layouts (.lh) use prec-build/file2str con ruta absoluta
+          with open(makefile_path, "r", encoding="utf-8", errors="ignore") as f:
+              mk_fix = f.read()
+          mk_fix = re.sub(r'^(\s*)@?\$\(FILE2STR\)', r'\1$(CURDIR)/prec-build/file2str', mk_fix, flags=re.MULTILINE)
+          mk_fix = re.sub(r'^(\s*)@?\$\(LAYOUT\)', r'\1$(CURDIR)/prec-build/file2str', mk_fix, flags=re.MULTILINE)
+          mk_fix = re.sub(r'(\$\(MAMEOBJ\)/layout/%.lh\s*:[^\n]*\n\s*(?:@?echo[^\n]*\n\s*)?)(@?\$<)', r'\1$(CURDIR)/prec-build/file2str \2', mk_fix)
+          with open(makefile_path, "w", encoding="utf-8") as f:
+              f.write(mk_fix)
+
           with open(os.environ["GITHUB_ENV"], "a") as env_f:
               env_f.write(f"MAME_MAKE_DIR={root_dir}\n")
               env_f.write(f"MAME_MAKE_FILE={os.path.basename(makefile_path)}\n")
@@ -175,13 +184,14 @@ jobs:
 
           print("Configuracion exclusiva lista.")
           EOF
+          
       - name: Compilar libMAME4droid.so (armeabi-v7a)
         run: |
           set -o pipefail
           LOG_FILE="$GITHUB_WORKSPACE/build_full.log"
           cd "$MAME_MAKE_DIR"
 
-          mkdir -p obj/osdmini/mame/build obj/osdmini/mame/osd/osdmini obj/osdmini/mame/lib/util obj/osdmini/mame/lib/zlib prec-build
+          mkdir -p obj/osdmini/mame/build obj/osdmini/mame/osd/osdmini obj/osdmini/mame/lib/util obj/osdmini/mame/lib/zlib prec-build "obj/$MAME_OSD/mame/build"
 
           make -f "$MAME_MAKE_FILE" -j$(nproc) \
             TARGET=mame \
@@ -201,6 +211,7 @@ jobs:
             g++ $GXX_FLAGS -x c++ src/build/verinfo.c -x none obj/osdmini/mame/libutil.a obj/osdmini/mame/libocore.a -o prec-build/verinfo -lz -lm
             g++ $GXX_FLAGS -x c++ src/emu/cpu/m68000/m68kmake.c -o prec-build/m68kmake -lm
             g++ $GXX_FLAGS -x c++ src/emu/cpu/tms57002/tmsmake.c -o prec-build/tmsmake -lm
+            cp -f prec-build/* "obj/$MAME_OSD/mame/build/"
             ls -la prec-build/
           } 2>&1 | tee -a "$LOG_FILE"
 
@@ -211,15 +222,14 @@ jobs:
             TARGETOS=android \
             EXE="" \
             BUILD_EXE="" \
-            FILE2STR="prec-build/file2str" \
-            PNG2BDC="prec-build/png2bdc" \
-            VERINFO="prec-build/verinfo" \
-            M68KMAKE="prec-build/m68kmake" \
-            TMSMAKE="prec-build/tmsmake" \
+            FILE2STR="$PWD/prec-build/file2str" \
+            PNG2BDC="$PWD/prec-build/png2bdc" \
+            VERINFO="$PWD/prec-build/verinfo" \
+            M68KMAKE="$PWD/prec-build/m68kmake" \
+            TMSMAKE="$PWD/prec-build/tmsmake" \
             AR=arm-linux-androideabi-ar \
             ARCHOPTS="-march=armv7-a -mfloat-abi=softfp -mfpu=neon -O3 -fomit-frame-pointer" \
             LDFLAGS="-llog -lz -ldl -lm -shared -Wl,--no-undefined" 2>&1 | tee -a "$LOG_FILE"
-
 
       - name: Generar reporte TXT si ocurre un error de cierre
         if: failure()
@@ -266,3 +276,5 @@ jobs:
           name: MAME4droid-3D-Custom-armv7
           path: output_so/*.so
           if-no-files-found: error
+
+
