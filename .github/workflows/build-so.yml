@@ -148,7 +148,23 @@ jobs:
               env_f.write(f"MAME_MAKE_DIR={root_dir}\n")
               env_f.write(f"MAME_MAKE_FILE={os.path.basename(makefile_path)}\n")
               env_f.write(f"MAME_OSD={detected_osd}\n")
-
+          # Parchear myosd_reload si falta en myosd.h / myosd.c
+          myosd_h = os.path.join(root_dir, "src", "osd", detected_osd, "myosd.h")
+          myosd_c = os.path.join(root_dir, "src", "osd", detected_osd, "myosd.c")
+          if os.path.isfile(myosd_h):
+              with open(myosd_h, "r", encoding="utf-8", errors="ignore") as f:
+                  h_txt = f.read()
+              if "myosd_reload" not in h_txt:
+                  with open(myosd_h, "a", encoding="utf-8") as f:
+                      f.write("\nextern int myosd_reload;\n")
+                  print("Parcheado extern int myosd_reload en myosd.h")
+          if os.path.isfile(myosd_c):
+              with open(myosd_c, "r", encoding="utf-8", errors="ignore") as f:
+                  c_txt = f.read()
+              if "myosd_reload" not in c_txt:
+                  with open(myosd_c, "a", encoding="utf-8") as f:
+                      f.write("\nint myosd_reload = 0;\n")
+                  print("Parcheado int myosd_reload = 0 en myosd.c")
           print("Configuracion exclusiva lista.")
           EOF
       - name: Compilar libMAME4droid.so (armeabi-v7a)
