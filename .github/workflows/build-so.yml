@@ -175,6 +175,7 @@ jobs:
 
           print("Configuracion exclusiva lista.")
           EOF
+
       - name: Compilar libMAME4droid.so (armeabi-v7a)
         run: |
           set -o pipefail
@@ -213,6 +214,8 @@ jobs:
               base=$(basename "$lay" .lay)
               ./prec-build/file2str "$lay" "obj/$MAME_OSD/mame/emu/layout/${base}.lh" "layout_${base}"
             done
+            sleep 1
+            touch obj/$MAME_OSD/mame/mame/layout/*.lh obj/$MAME_OSD/mame/emu/layout/*.lh
           } 2>&1 | tee -a "$LOG_FILE"
 
           export PATH="$TOOLCHAIN/bin:$PATH"
@@ -276,3 +279,4 @@ jobs:
           name: MAME4droid-3D-Custom-armv7
           path: output_so/*.so
           if-no-files-found: error
+
