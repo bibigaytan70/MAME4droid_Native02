@@ -141,10 +141,27 @@ jobs:
               txt = re.sub(r'/C/Android/[^/\s]+/bin/', '', txt)
               txt = re.sub(r'C:/Android/[^/\s]+/bin/', '', txt)
               txt = txt.replace(".exe", "")
-              txt = re.sub(r'^FILE2STR\s*=.*$', 'FILE2STR = $(CURDIR)/prec-build/file2str', txt, flags=re.MULTILINE)
-              txt = re.sub(r'^(\t@?)(\$@\s+\$<|\$<\s+\$@)', r'\1$(CURDIR)/prec-build/file2str \2', txt, flags=re.MULTILINE)
+
+              # Reparar cualquier receta de regla %.lh: para usar prec-build/file2str
+              lines = txt.splitlines(keepends=True)
+              in_lh_rule = False
+              fixed_mk = []
+              for ln in lines:
+                  if re.match(r'^[^#\s].*%\.lh\s*:', ln):
+                      in_lh_rule = True
+                      fixed_mk.append(ln)
+                      fixed_mk.append("\t@echo Converting $<...\n")
+                      fixed_mk.append("\t$(CURDIR)/prec-build/file2str $< $@ layout_$(basename $(notdir $<))\n")
+                      continue
+                  if in_lh_rule:
+                      if ln.startswith("\t") or ln.strip() == "" or ln.strip().startswith("#"):
+                          continue
+                      else:
+                          in_lh_rule = False
+                  fixed_mk.append(ln)
+
               with open(mak_file, "w", encoding="utf-8") as f:
-                  f.write(txt)
+                  f.writelines(fixed_mk)
 
           # Parchear myosd_reload dentro del bloque extern "C" junto a myosd_res
           myosd_h = os.path.join(root_dir, "src", "osd", detected_osd, "myosd.h")
@@ -175,6 +192,7 @@ jobs:
 
           print("Configuracion exclusiva lista.")
           EOF
+
       - name: Compilar libMAME4droid.so (armeabi-v7a)
         run: |
           set -o pipefail
@@ -202,31 +220,15 @@ jobs:
             g++ $GXX_FLAGS -x c++ src/emu/cpu/m68000/m68kmake.c -o prec-build/m68kmake -lm
             g++ $GXX_FLAGS -x c++ src/emu/cpu/tms57002/tmsmake.c -o prec-build/tmsmake -lm
             cp -f prec-build/* "obj/$MAME_OSD/mame/build/"
-
-            find src -name "*.lay" | while read -r lay; do
-              base=$(basename "$lay" .lay)
-              ./prec-build/file2str "$lay" "obj/$MAME_OSD/mame/mame/layout/${base}.lh" "layout_${base}"
-              ./prec-build/file2str "$lay" "obj/$MAME_OSD/mame/emu/layout/${base}.lh" "layout_${base}"
-            done
           } 2>&1 | tee -a "$LOG_FILE"
-
-          sleep 1
-          touch obj/$MAME_OSD/mame/mame/layout/*.lh obj/$MAME_OSD/mame/emu/layout/*.lh
 
           export PATH="$TOOLCHAIN/bin:$PATH"
           make -f "$MAME_MAKE_FILE" -j$(nproc) \
-            -o "obj/$MAME_OSD/mame/build/file2str" \
-            -o "prec-build/file2str" \
             TARGET=mame \
             OSD="$MAME_OSD" \
             TARGETOS=android \
             EXE="" \
             BUILD_EXE="" \
-            FILE2STR="$PWD/prec-build/file2str" \
-            PNG2BDC="$PWD/prec-build/png2bdc" \
-            VERINFO="$PWD/prec-build/verinfo" \
-            M68KMAKE="$PWD/prec-build/m68kmake" \
-            TMSMAKE="$PWD/prec-build/tmsmake" \
             AR=arm-linux-androideabi-ar \
             ARCHOPTS="-march=armv7-a -mfloat-abi=softfp -mfpu=neon -O3 -fomit-frame-pointer" \
             LDFLAGS="-llog -lz -ldl -lm -shared -Wl,--no-undefined" 2>&1 | tee -a "$LOG_FILE"
@@ -276,3 +278,4 @@ jobs:
           name: MAME4droid-3D-Custom-armv7
           path: output_so/*.so
           if-no-files-found: error
+
