@@ -135,6 +135,7 @@ jobs:
                   f.writelines(filtered_lines)
               print(f"Filtrado mame.mak completado en: {mak_path}")
 
+          # Reparar rutas de Windows y cualquier regla .lh en TODOS los makefiles/.mak
           for mak_file in [makefile_path] + glob.glob("src/**/*.mak", recursive=True):
               with open(mak_file, "r", encoding="utf-8", errors="ignore") as f:
                   txt = f.read()
@@ -142,22 +143,23 @@ jobs:
               txt = re.sub(r'C:/Android/[^/\s]+/bin/', '', txt)
               txt = txt.replace(".exe", "")
 
-              # Reparar cualquier receta de regla %.lh: para usar prec-build/file2str
+              # Reemplazar cualquier receta que contenga .lh: o layout_
               lines = txt.splitlines(keepends=True)
-              in_lh_rule = False
               fixed_mk = []
+              skip_tabs = False
               for ln in lines:
-                  if re.match(r'^[^#\s].*%\.lh\s*:', ln):
-                      in_lh_rule = True
+                  if (".lh:" in ln or ".lh :" in ln) and not ln.lstrip().startswith("#"):
+                      print(f"Reparando regla .lh en {mak_file}: {ln.strip()}")
                       fixed_mk.append(ln)
                       fixed_mk.append("\t@echo Converting $<...\n")
                       fixed_mk.append("\t$(CURDIR)/prec-build/file2str $< $@ layout_$(basename $(notdir $<))\n")
+                      skip_tabs = True
                       continue
-                  if in_lh_rule:
-                      if ln.startswith("\t") or ln.strip() == "" or ln.strip().startswith("#"):
+                  if skip_tabs:
+                      if ln.startswith("\t") or ln.strip() == "":
                           continue
                       else:
-                          in_lh_rule = False
+                          skip_tabs = False
                   fixed_mk.append(ln)
 
               with open(mak_file, "w", encoding="utf-8") as f:
@@ -192,7 +194,6 @@ jobs:
 
           print("Configuracion exclusiva lista.")
           EOF
-
       - name: Compilar libMAME4droid.so (armeabi-v7a)
         run: |
           set -o pipefail
@@ -278,4 +279,3 @@ jobs:
           name: MAME4droid-3D-Custom-armv7
           path: output_so/*.so
           if-no-files-found: error
-
