@@ -141,9 +141,7 @@ jobs:
               txt = re.sub(r'/C/Android/[^/\s]+/bin/', '', txt)
               txt = re.sub(r'C:/Android/[^/\s]+/bin/', '', txt)
               txt = txt.replace(".exe", "")
-              # Asegurar que FILE2STR siempre apunte al binario real
               txt = re.sub(r'^FILE2STR\s*=.*$', 'FILE2STR = $(CURDIR)/prec-build/file2str', txt, flags=re.MULTILINE)
-              # Si alguna regla de .lh empieza directo con $@ o $< porque faltaba el comando
               txt = re.sub(r'^(\t@?)(\$@\s+\$<|\$<\s+\$@)', r'\1$(CURDIR)/prec-build/file2str \2', txt, flags=re.MULTILINE)
               with open(mak_file, "w", encoding="utf-8") as f:
                   f.write(txt)
@@ -205,18 +203,20 @@ jobs:
             g++ $GXX_FLAGS -x c++ src/emu/cpu/tms57002/tmsmake.c -o prec-build/tmsmake -lm
             cp -f prec-build/* "obj/$MAME_OSD/mame/build/"
 
-            # Buscar TODOS los archivos .lay en cualquier subcarpeta y pre-generar sus .lh
             find src -name "*.lay" | while read -r lay; do
               base=$(basename "$lay" .lay)
               ./prec-build/file2str "$lay" "obj/$MAME_OSD/mame/mame/layout/${base}.lh" "layout_${base}"
               ./prec-build/file2str "$lay" "obj/$MAME_OSD/mame/emu/layout/${base}.lh" "layout_${base}"
             done
-            sleep 1
-            touch obj/$MAME_OSD/mame/mame/layout/*.lh obj/$MAME_OSD/mame/emu/layout/*.lh
           } 2>&1 | tee -a "$LOG_FILE"
+
+          sleep 1
+          touch obj/$MAME_OSD/mame/mame/layout/*.lh obj/$MAME_OSD/mame/emu/layout/*.lh
 
           export PATH="$TOOLCHAIN/bin:$PATH"
           make -f "$MAME_MAKE_FILE" -j$(nproc) \
+            -o "obj/$MAME_OSD/mame/build/file2str" \
+            -o "prec-build/file2str" \
             TARGET=mame \
             OSD="$MAME_OSD" \
             TARGETOS=android \
