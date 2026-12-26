@@ -135,35 +135,24 @@ jobs:
                   f.writelines(filtered_lines)
               print(f"Filtrado mame.mak completado en: {mak_path}")
 
-          # Reparar rutas de Windows y cualquier regla .lh en TODOS los makefiles/.mak
           for mak_file in [makefile_path] + glob.glob("src/**/*.mak", recursive=True):
               with open(mak_file, "r", encoding="utf-8", errors="ignore") as f:
                   txt = f.read()
               txt = re.sub(r'/C/Android/[^/\s]+/bin/', '', txt)
               txt = re.sub(r'C:/Android/[^/\s]+/bin/', '', txt)
               txt = txt.replace(".exe", "")
-
-              # Reemplazar cualquier receta que contenga .lh: o layout_
-              lines = txt.splitlines(keepends=True)
-              fixed_mk = []
-              skip_tabs = False
-              for ln in lines:
-                  if (".lh:" in ln or ".lh :" in ln) and not ln.lstrip().startswith("#"):
-                      print(f"Reparando regla .lh en {mak_file}: {ln.strip()}")
-                      fixed_mk.append(ln)
-                      fixed_mk.append("\t@echo Converting $<...\n")
-                      fixed_mk.append("\t$(CURDIR)/prec-build/file2str $< $@ layout_$(basename $(notdir $<))\n")
-                      skip_tabs = True
-                      continue
-                  if skip_tabs:
-                      if ln.startswith("\t") or ln.strip() == "":
-                          continue
-                      else:
-                          skip_tabs = False
-                  fixed_mk.append(ln)
-
               with open(mak_file, "w", encoding="utf-8") as f:
-                  f.writelines(fixed_mk)
+                  f.write(txt)
+
+          # Forzar al final del makefile todas las variables de herramientas auxiliares hacia prec-build/
+          with open(makefile_path, "a", encoding="utf-8") as f:
+              f.write("\n# --- OVERRIDES PRECOMPILADOS LINUX ---\n")
+              f.write("FILE2STR = $(CURDIR)/prec-build/file2str\n")
+              f.write("LAYOUT = $(CURDIR)/prec-build/file2str\n")
+              f.write("PNG2BDC = $(CURDIR)/prec-build/png2bdc\n")
+              f.write("VERINFO = $(CURDIR)/prec-build/verinfo\n")
+              f.write("M68KMAKE = $(CURDIR)/prec-build/m68kmake\n")
+              f.write("TMSMAKE = $(CURDIR)/prec-build/tmsmake\n")
 
           # Parchear myosd_reload dentro del bloque extern "C" junto a myosd_res
           myosd_h = os.path.join(root_dir, "src", "osd", detected_osd, "myosd.h")
@@ -221,6 +210,7 @@ jobs:
             g++ $GXX_FLAGS -x c++ src/emu/cpu/m68000/m68kmake.c -o prec-build/m68kmake -lm
             g++ $GXX_FLAGS -x c++ src/emu/cpu/tms57002/tmsmake.c -o prec-build/tmsmake -lm
             cp -f prec-build/* "obj/$MAME_OSD/mame/build/"
+            chmod +x prec-build/* "obj/$MAME_OSD/mame/build/"*
           } 2>&1 | tee -a "$LOG_FILE"
 
           export PATH="$TOOLCHAIN/bin:$PATH"
