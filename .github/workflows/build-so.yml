@@ -141,10 +141,13 @@ jobs:
               txt = re.sub(r'/C/Android/[^/\s]+/bin/', '', txt)
               txt = re.sub(r'C:/Android/[^/\s]+/bin/', '', txt)
               txt = txt.replace(".exe", "")
+              # Corregir el typo $(LAYOUT)/$@ por $(CURDIR)/prec-build/file2str $@
+              txt = txt.replace("$(LAYOUT)/", "$(CURDIR)/prec-build/file2str ")
+              txt = txt.replace("${LAYOUT}/", "$(CURDIR)/prec-build/file2str ")
               with open(mak_file, "w", encoding="utf-8") as f:
                   f.write(txt)
 
-          # Forzar al final del makefile las herramientas auxiliares hacia prec-build/ (sin tocar LAYOUT)
+          # Forzar al final del makefile las herramientas auxiliares hacia prec-build/
           with open(makefile_path, "a", encoding="utf-8") as f:
               f.write("\n# --- OVERRIDES PRECOMPILADOS LINUX ---\n")
               f.write("FILE2STR = $(CURDIR)/prec-build/file2str\n")
