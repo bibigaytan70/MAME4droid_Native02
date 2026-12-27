@@ -144,11 +144,10 @@ jobs:
               with open(mak_file, "w", encoding="utf-8") as f:
                   f.write(txt)
 
-          # Forzar al final del makefile todas las variables de herramientas auxiliares hacia prec-build/
+          # Forzar al final del makefile las herramientas auxiliares hacia prec-build/ (sin tocar LAYOUT)
           with open(makefile_path, "a", encoding="utf-8") as f:
               f.write("\n# --- OVERRIDES PRECOMPILADOS LINUX ---\n")
               f.write("FILE2STR = $(CURDIR)/prec-build/file2str\n")
-              f.write("LAYOUT = $(CURDIR)/prec-build/file2str\n")
               f.write("PNG2BDC = $(CURDIR)/prec-build/png2bdc\n")
               f.write("VERINFO = $(CURDIR)/prec-build/verinfo\n")
               f.write("M68KMAKE = $(CURDIR)/prec-build/m68kmake\n")
