@@ -141,11 +141,27 @@ jobs:
               txt = re.sub(r'/C/Android/[^/\s]+/bin/', '', txt)
               txt = re.sub(r'C:/Android/[^/\s]+/bin/', '', txt)
               txt = txt.replace(".exe", "")
-              # Corregir el typo $(LAYOUT)/$@ por $(CURDIR)/prec-build/file2str $@
-              txt = txt.replace("$(LAYOUT)/", "$(CURDIR)/prec-build/file2str ")
-              txt = txt.replace("${LAYOUT}/", "$(CURDIR)/prec-build/file2str ")
+
+              # Reparar SOLO el comando dentro de la regla $(LAYOUT)/%.lh: manteniendo $(LAYOUT) como carpeta
+              lines = txt.splitlines(keepends=True)
+              fixed_mk = []
+              in_layout_rule = False
+              for ln in lines:
+                  if re.match(r'^\$\(LAYOUT\)/%\.lh\s*:', ln):
+                      in_layout_rule = True
+                      fixed_mk.append(ln)
+                      fixed_mk.append("\t@echo Converting $<...\n")
+                      fixed_mk.append("\t$(CURDIR)/prec-build/file2str $< $@ layout_$(basename $(notdir $<))\n")
+                      continue
+                  if in_layout_rule:
+                      if ln.startswith("\t") or ln.strip() == "":
+                          continue
+                      else:
+                          in_layout_rule = False
+                  fixed_mk.append(ln)
+
               with open(mak_file, "w", encoding="utf-8") as f:
-                  f.write(txt)
+                  f.writelines(fixed_mk)
 
           # Forzar al final del makefile las herramientas auxiliares hacia prec-build/
           with open(makefile_path, "a", encoding="utf-8") as f:
