@@ -142,7 +142,7 @@ jobs:
               txt = re.sub(r'C:/Android/[^/\s]+/bin/', '', txt)
               txt = txt.replace(".exe", "")
 
-              # Reemplazar cualquier línea de comando tabulada que intente ejecutar $(LAYOUT)/... o $@ directamente
+              # Reemplazar cualquier línea de comando tabulada que ejecute $(LAYOUT)/... o $@ directamente
               txt = re.sub(
                   r'^(\t@?)(?:\$\([A-Z0-9_]+\)\s+)?(\$\(LAYOUT\)/[^\n]*)$',
                   r'\1$(CURDIR)/prec-build/file2str $< $@ layout_$(basename $(notdir $<))',
