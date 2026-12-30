@@ -123,12 +123,21 @@ jobs:
               }
 
               filtered_lines = []
+              skip_layout_cont = False
               for line in mak_txt.splitlines(keepends=True):
                   m = re.search(r'\$\((?:DRIVERS|MACHINE|VIDEO|AUDIO)\)/([a-zA-Z0-9_]+\.o)', line)
                   if m:
                       obj_name = m.group(1)
                       if obj_name not in allowed_objs and "$(DRIVERS)/" in line:
+                          skip_layout_cont = True
                           continue
+                      else:
+                          skip_layout_cont = False
+                  elif skip_layout_cont:
+                      if "$(LAYOUT)/" in line or line.strip() == "" or line.strip().endswith("\\"):
+                          continue
+                      else:
+                          skip_layout_cont = False
                   filtered_lines.append(line)
 
               with open(mak_path, "w", encoding="utf-8") as f:
@@ -142,7 +151,6 @@ jobs:
               txt = re.sub(r'C:/Android/[^/\s]+/bin/', '', txt)
               txt = txt.replace(".exe", "")
 
-              # Reemplazar CUALQUIER regla que contenga .lh: (con o sin %)
               lines = txt.splitlines(keepends=True)
               fixed_mk = []
               in_lh = False
@@ -153,7 +161,6 @@ jobs:
                           fixed_mk.append(ln)
                           fixed_mk.append("\t@echo Converting $<...\n")
                           fixed_mk.append("\t$(CURDIR)/prec-build/file2str $< $@ layout_$(basename $(notdir $<))\n")
-                          print(f"Regla .lh reparada en {mak_file}:{idx+1} -> {ln.strip()}")
                           continue
                   if in_lh:
                       if ln.startswith(("\t", " ")) or ln.strip() == "":
@@ -255,14 +262,11 @@ jobs:
           echo "" >> "$REPORT_FILE"
 
           if [ -f "$LOG_FILE" ]; then
-            echo "--- REGLA DE LAYOUT EN MAKE ---" >> "$REPORT_FILE"
-            grep -n -C 3 "\.lh" makefile src/mame/mame.mak >> "$REPORT_FILE" 2>/dev/null || true
-            echo "" >> "$REPORT_FILE"
             echo "--- ERRORES DETECTADOS EN MAKE ---" >> "$REPORT_FILE"
             grep -iE "error:|undefined reference|killed|fatal error|failed" "$LOG_FILE" | tail -n 50 >> "$REPORT_FILE"
             echo "" >> "$REPORT_FILE"
-            echo "--- ULTIMAS 60 LINEAS DE COMPILACION ---" >> "$REPORT_FILE"
-            tail -n 60 "$LOG_FILE" >> "$REPORT_FILE"
+            echo "--- ULTIMAS 80 LINEAS DE COMPILACION ---" >> "$REPORT_FILE"
+            tail -n 80 "$LOG_FILE" >> "$REPORT_FILE"
           elif [ -f "$PY_LOG" ]; then
             echo "--- ERROR EN CONFIGURACION PREVIA ---" >> "$REPORT_FILE"
             cat "$PY_LOG" >> "$REPORT_FILE"
