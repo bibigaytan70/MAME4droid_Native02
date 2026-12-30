@@ -142,18 +142,19 @@ jobs:
               txt = re.sub(r'C:/Android/[^/\s]+/bin/', '', txt)
               txt = txt.replace(".exe", "")
 
-              # Reemplazar CUALQUIER receta debajo de una regla %.lh: (con tabs o espacios)
+              # Reemplazar CUALQUIER regla que contenga .lh: (con o sin %)
               lines = txt.splitlines(keepends=True)
               fixed_mk = []
               in_lh = False
               for idx, ln in enumerate(lines):
-                  if re.search(r'%\.lh\s*:', ln) and not ln.lstrip().startswith("#"):
-                      in_lh = True
-                      fixed_mk.append(ln)
-                      fixed_mk.append("\t@echo Converting $<...\n")
-                      fixed_mk.append("\t$(CURDIR)/prec-build/file2str $< $@ layout_$(basename $(notdir $<))\n")
-                      print(f"Regla .lh reparada en {mak_file}:{idx+1} -> {ln.strip()}")
-                      continue
+                  if ".lh:" in ln or ".lh :" in ln:
+                      if not ln.lstrip().startswith("#"):
+                          in_lh = True
+                          fixed_mk.append(ln)
+                          fixed_mk.append("\t@echo Converting $<...\n")
+                          fixed_mk.append("\t$(CURDIR)/prec-build/file2str $< $@ layout_$(basename $(notdir $<))\n")
+                          print(f"Regla .lh reparada en {mak_file}:{idx+1} -> {ln.strip()}")
+                          continue
                   if in_lh:
                       if ln.startswith(("\t", " ")) or ln.strip() == "":
                           continue
@@ -163,7 +164,6 @@ jobs:
               with open(mak_file, "w", encoding="utf-8") as f:
                   f.writelines(fixed_mk)
 
-          # Forzar al final del makefile las herramientas auxiliares hacia prec-build/
           with open(makefile_path, "a", encoding="utf-8") as f:
               f.write("\n# --- OVERRIDES PRECOMPILADOS LINUX ---\n")
               f.write("FILE2STR = $(CURDIR)/prec-build/file2str\n")
@@ -172,7 +172,6 @@ jobs:
               f.write("M68KMAKE = $(CURDIR)/prec-build/m68kmake\n")
               f.write("TMSMAKE = $(CURDIR)/prec-build/tmsmake\n")
 
-          # Parchear myosd_reload dentro del bloque extern "C" junto a myosd_res
           myosd_h = os.path.join(root_dir, "src", "osd", detected_osd, "myosd.h")
           myosd_c = os.path.join(root_dir, "src", "osd", detected_osd, "myosd.c")
           if os.path.isfile(myosd_h):
@@ -256,11 +255,14 @@ jobs:
           echo "" >> "$REPORT_FILE"
 
           if [ -f "$LOG_FILE" ]; then
+            echo "--- REGLA DE LAYOUT EN MAKE ---" >> "$REPORT_FILE"
+            grep -n -C 3 "\.lh" makefile src/mame/mame.mak >> "$REPORT_FILE" 2>/dev/null || true
+            echo "" >> "$REPORT_FILE"
             echo "--- ERRORES DETECTADOS EN MAKE ---" >> "$REPORT_FILE"
             grep -iE "error:|undefined reference|killed|fatal error|failed" "$LOG_FILE" | tail -n 50 >> "$REPORT_FILE"
             echo "" >> "$REPORT_FILE"
-            echo "--- ULTIMAS 80 LINEAS DE COMPILACION ---" >> "$REPORT_FILE"
-            tail -n 80 "$LOG_FILE" >> "$REPORT_FILE"
+            echo "--- ULTIMAS 60 LINEAS DE COMPILACION ---" >> "$REPORT_FILE"
+            tail -n 60 "$LOG_FILE" >> "$REPORT_FILE"
           elif [ -f "$PY_LOG" ]; then
             echo "--- ERROR EN CONFIGURACION PREVIA ---" >> "$REPORT_FILE"
             cat "$PY_LOG" >> "$REPORT_FILE"
