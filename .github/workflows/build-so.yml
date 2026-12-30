@@ -142,15 +142,26 @@ jobs:
               txt = re.sub(r'C:/Android/[^/\s]+/bin/', '', txt)
               txt = txt.replace(".exe", "")
 
-              # Reemplazar cualquier línea de comando tabulada que ejecute $(LAYOUT)/... o $@ directamente
-              txt = re.sub(
-                  r'^(\t@?)(?:\$\([A-Z0-9_]+\)\s+)?(\$\(LAYOUT\)/[^\n]*)$',
-                  r'\1$(CURDIR)/prec-build/file2str $< $@ layout_$(basename $(notdir $<))',
-                  txt,
-                  flags=re.MULTILINE
-              )
+              # Reemplazar CUALQUIER receta debajo de una regla %.lh: (con tabs o espacios)
+              lines = txt.splitlines(keepends=True)
+              fixed_mk = []
+              in_lh = False
+              for idx, ln in enumerate(lines):
+                  if re.search(r'%\.lh\s*:', ln) and not ln.lstrip().startswith("#"):
+                      in_lh = True
+                      fixed_mk.append(ln)
+                      fixed_mk.append("\t@echo Converting $<...\n")
+                      fixed_mk.append("\t$(CURDIR)/prec-build/file2str $< $@ layout_$(basename $(notdir $<))\n")
+                      print(f"Regla .lh reparada en {mak_file}:{idx+1} -> {ln.strip()}")
+                      continue
+                  if in_lh:
+                      if ln.startswith(("\t", " ")) or ln.strip() == "":
+                          continue
+                      in_lh = False
+                  fixed_mk.append(ln)
+
               with open(mak_file, "w", encoding="utf-8") as f:
-                  f.write(txt)
+                  f.writelines(fixed_mk)
 
           # Forzar al final del makefile las herramientas auxiliares hacia prec-build/
           with open(makefile_path, "a", encoding="utf-8") as f:
