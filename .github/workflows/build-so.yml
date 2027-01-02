@@ -150,8 +150,8 @@ jobs:
               txt = re.sub(r'/C/Android/[^/\s]+/bin/', '', txt)
               txt = re.sub(r'C:/Android/[^/\s]+/bin/', '', txt)
               txt = txt.replace(".exe", "")
-              # Eliminar -flto para generar objetos ELF ARM reales y proteger JNI
-              txt = txt.replace("-flto", "")
+              # Eliminar -flto=thin, -flto=full y -flto por completo sin dejar =thin suelto
+              txt = re.sub(r'-flto(?:=[\w-]+)?', '', txt)
               txt = txt.replace("-emit-llvm", "")
 
               lines = txt.splitlines(keepends=True)
